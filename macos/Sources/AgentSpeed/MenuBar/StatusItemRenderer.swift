@@ -1,11 +1,11 @@
 import AgentSpeedCore
 import AppKit
 
-/// Keeps the status item image and length current. Draws on change and runs at most 10 frames per second, only
+/// Keeps the status item image and length current. Draws on change and runs at most 4 frames per second, only
 /// while the ring animates (springs, glow fade, redline flicker); otherwise it is idle and costs nothing.
 @MainActor
 final class StatusItemRenderer {
-    static let frameInterval: TimeInterval = 1.0 / 10
+    static let frameInterval: TimeInterval = 1.0 / 4
 
     private let model: AppModel
     private let item: NSStatusItem
@@ -75,11 +75,11 @@ final class StatusItemRenderer {
             item.button?.image = StatusItemArtist.image(for: state)
         }
         scheduleShrink()
-        scheduleFrames(now: now)
+        scheduleFrames(now: now, renderedState: state)
     }
 
-    private func scheduleFrames(now: TimeInterval) {
-        guard StatusItemState.needsFrames(model, at: now) || state(at: now) != lastState else {
+    private func scheduleFrames(now: TimeInterval, renderedState: StatusItemState) {
+        guard StatusItemState.needsFrames(model, at: now) || renderedState != lastState else {
             timer?.invalidate()
             timer = nil
             return
@@ -130,7 +130,7 @@ final class StatusItemRenderer {
         let timer = Timer(timeInterval: Self.frameInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.render() }
         }
-        timer.tolerance = 0.01
+        timer.tolerance = 0.03
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }

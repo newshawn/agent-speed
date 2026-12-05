@@ -31,6 +31,7 @@ final class OrbCanvasView: NSView, OrbFrameClient {
     private var presentsInSync = OrbCanvasView.displaySync
     private var metalLayer: CAMetalLayer? { layer as? CAMetalLayer }
     nonisolated(unsafe) private var screenObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var occlusionObserver: NSObjectProtocol?
     private var pendingDraw = false
     private let pass: MTLRenderPassDescriptor = {
         let pass = MTLRenderPassDescriptor()
@@ -69,7 +70,9 @@ final class OrbCanvasView: NSView, OrbFrameClient {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     var frameRequest: OrbFrameRequest {
-        guard window != nil, !isHiddenOrHasHiddenAncestor else { return .none }
+        guard let window, window.isVisible, window.occlusionState.contains(.visible), !isHiddenOrHasHiddenAncestor else {
+            return .none
+        }
         return request
     }
 
@@ -79,6 +82,8 @@ final class OrbCanvasView: NSView, OrbFrameClient {
         super.viewDidMoveToWindow()
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         screenObserver = nil
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        occlusionObserver = nil
         if let window {
             OrbFrameClock.shared.register(self)
             screenObserver = NotificationCenter.default.addObserver(
@@ -87,6 +92,15 @@ final class OrbCanvasView: NSView, OrbFrameClient {
                 MainActor.assumeIsolated {
                     self?.updateDrawableSize()
                     OrbFrameClock.shared.update()
+                }
+            }
+            occlusionObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    OrbFrameClock.shared.update()
+                    if self.window?.occlusionState.contains(.visible) == true { self.setNeedsFrame() }
                 }
             }
             updateDrawableSize()
@@ -126,7 +140,7 @@ final class OrbCanvasView: NSView, OrbFrameClient {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.pendingDraw = false
-                guard self.window != nil else { return }
+                guard let window = self.window, window.isVisible, !self.isHiddenOrHasHiddenAncestor else { return }
                 self.renderFrame(at: Clock.now)
             }
         }
@@ -183,5 +197,6 @@ final class OrbCanvasView: NSView, OrbFrameClient {
 
     deinit {
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
     }
 }

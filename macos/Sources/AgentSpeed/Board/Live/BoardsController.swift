@@ -47,19 +47,24 @@ final class BoardsController {
         self.model = model
         loops.append(ObservationLoop { [weak self] in
             guard let self, let model = self.model else { return }
+            let visibleBoards = self.document.boards.filter(\.visible)
+            guard !visibleBoards.isEmpty else { return }
             let snapshot = model.store.snapshot
             let settings = model.settings
             _ = (settings.metric, settings.redlineOutput, settings.redlineTotal, settings.celebratePeaks)
             _ = (model.l10n.language, model.cost.currency, model.cost.rate, settings.billableSources, model.titles.document)
-            self.ingest(snapshot, model: model)
+            self.ingest(snapshot, model: model, boards: visibleBoards)
         })
         loops.append(ObservationLoop { [weak self] in
             guard let self, let model = self.model else { return }
-            model.setBoardSubsets(Set(self.document.boards.compactMap { $0.sources.subsetKey(hosts: $0.hosts) }))
+            let visibleBoards = self.document.boards.filter(\.visible)
+            model.setBoardSubsets(Set(visibleBoards.compactMap { $0.sources.subsetKey(hosts: $0.hosts) }))
         })
         listener = model.store.addEventListener { [weak self] event in
             guard let self, case .newPeak = event else { return }
-            for runtime in self.runtimes.values { runtime.engineReachedNewPeak() }
+            for board in self.document.boards where board.visible {
+                self.runtimes[board.id]?.engineReachedNewPeak()
+            }
         }
     }
 
@@ -70,9 +75,10 @@ final class BoardsController {
         listener = nil
     }
 
-    private func ingest(_ snapshot: SpeedSnapshot, model: AppModel) {
+    private func ingest(_ snapshot: SpeedSnapshot, model: AppModel, boards: [BoardConfig]) {
+        guard !boards.isEmpty else { return }
         let now = Clock.now
-        for board in document.boards { runtimes[board.id]?.ingest(snapshot, model: model, now: now) }
+        for board in boards { runtimes[board.id]?.ingest(snapshot, model: model, now: now) }
     }
 
     // MARK: Reading
@@ -197,7 +203,9 @@ final class BoardsController {
             }
         }
         guard let model else { return }
+        let visibleChanged = changed.filter(\.config.visible)
+        guard !visibleChanged.isEmpty else { return }
         let snapshot = model.store.snapshot
-        for runtime in changed { runtime.ingest(snapshot, model: model, now: Clock.now) }
+        for runtime in visibleChanged { runtime.ingest(snapshot, model: model, now: Clock.now) }
     }
 }

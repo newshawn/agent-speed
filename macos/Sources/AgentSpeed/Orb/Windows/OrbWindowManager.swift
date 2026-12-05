@@ -92,6 +92,7 @@ final class OrbWindowManager {
 
     private func sync() {
         let orbs = model.orbs.orbs
+        let master = model.settings.orbsVisible
         let ids = Set(orbs.map(\.id))
         for (id, window) in windows where !ids.contains(id) {
             windows[id] = nil
@@ -101,8 +102,19 @@ final class OrbWindowManager {
             }
         }
         var placedThisPass: [OrbDisc] = []
+        var closedHidden = false
         for orb in orbs {
             guard let runtime = model.orbs.runtime(orb.id) else { continue }
+            let shouldShow = master && orb.visible
+            // Tear down hidden orb windows, Metal canvases, and offscreen drawables completely
+            // instead of keeping CAMetalLayer/OrbFrameClock alive while invisible.
+            if !shouldShow, !pendingPlacement.contains(orb.id) {
+                if let window = windows.removeValue(forKey: orb.id) {
+                    window.close()
+                    closedHidden = true
+                }
+                continue
+            }
             if let window = windows[orb.id] {
                 window.update(config: orb)
             } else {
@@ -119,6 +131,7 @@ final class OrbWindowManager {
         }
         applyVisibility()
         nameplates.setNeedsLayout()
+        if closedHidden { malloc_zone_pressure_relief(nil, 0) }
     }
 
     private func applyVisibility() {

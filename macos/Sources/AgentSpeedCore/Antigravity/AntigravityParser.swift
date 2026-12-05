@@ -51,6 +51,67 @@ struct AntigravityParser: Sendable {
         state.malformedLines += 1
     }
 
+    /// Trims historical step/generation/executor dictionaries for idle databases once their SQLite connection closes,
+    /// keeping the latest model/mode context and recent tail entries so future incremental reads remain accurate.
+    @discardableResult
+    mutating func compactIdleState() -> Bool {
+        let maxEmitted = 16
+        let maxGenerations = 4
+        let maxExecutors = 4
+        guard emitted.count > maxEmitted || generations.count > maxGenerations
+            || generationOfStep.count > maxEmitted || executors.count > maxExecutors else {
+            return false
+        }
+
+        if emitted.count > maxEmitted {
+            let sorted = emitted.sorted { ($0.value.idx, $0.key) > ($1.value.idx, $1.key) }
+            var kept: [String: Emitted] = Dictionary(minimumCapacity: maxEmitted + 1)
+            for (key, entry) in sorted.prefix(maxEmitted) {
+                kept[key] = entry
+            }
+            if let currentModel = state.model, !kept.values.contains(where: { $0.record.model == currentModel }) {
+                if let modelEntry = sorted.first(where: { $0.value.record.model == currentModel }) {
+                    kept[modelEntry.key] = modelEntry.value
+                }
+            }
+            emitted = kept
+        }
+
+        var keptSteps = Set(emitted.values.compactMap { $0.idx >= 0 ? UInt64($0.idx) : nil })
+        if let latestIdx = latest?.idx, latestIdx >= 0 { keptSteps.insert(UInt64(latestIdx)) }
+
+        var neededGenIds = Set<Int64>()
+        var newGenOfStep: [UInt64: Int64] = [:]
+        for step in keptSteps {
+            if let genIdx = generationOfStep[step] {
+                newGenOfStep[step] = genIdx
+                neededGenIds.insert(genIdx)
+            }
+        }
+        generationOfStep = newGenOfStep
+
+        if generations.count > maxGenerations {
+            let topGenIds = generations.keys.sorted(by: >).prefix(maxGenerations)
+            neededGenIds.formUnion(topGenIds)
+            var keptGens: [Int64: AntigravityGeneration] = Dictionary(minimumCapacity: neededGenIds.count)
+            for id in neededGenIds {
+                if let gen = generations[id] { keptGens[id] = gen }
+            }
+            generations = keptGens
+        }
+
+        if executors.count > maxExecutors {
+            let topExecIds = executors.keys.sorted(by: >).prefix(maxExecutors)
+            var keptExecs: [Int64: AntigravityExecutor] = Dictionary(minimumCapacity: topExecIds.count)
+            for id in topExecIds {
+                if let exec = executors[id] { keptExecs[id] = exec }
+            }
+            executors = keptExecs
+        }
+
+        return true
+    }
+
     mutating func consume(_ batch: AntigravityBatch, deduper: inout Deduper, emit: (ResponseUpsert) -> Void) {
         isUnsupported = batch.unsupported
         guard !batch.unsupported else { return }

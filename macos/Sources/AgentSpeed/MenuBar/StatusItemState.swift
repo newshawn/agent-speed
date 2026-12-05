@@ -78,7 +78,7 @@ extension StatusItemState {
         /// Glow strength around the fill, 0...1.
         var glow: Double
 
-        static let fractionSteps = 132.0
+        static let fractionSteps = 36.0
         static let flickerRate = 6.0
         static let hidden = Ring(fraction: 0, fillOpacity: 1, glow: 0)
 

@@ -90,11 +90,28 @@ final class TranscriptSession {
     static func zcodeFileID(_ index: Int) -> FileID { -2 - 2 * FileID(index) }
     static let lowestDatabaseFileID: FileID = zcodeFileID(SourceLocations.maxEntries - 1)
 
+    private struct ColdFile {
+        let family: TranscriptFamily
+        let root: String
+        var stat: FileStat
+        let turnID: FileID
+    }
+
     let enabledSources: Set<SourceKind>
     let limits: ReadingLimits
     private let configuration: MonitorConfiguration
     private(set) var roots: [Root]
     private var files: [String: TrackedFile] = [:]
+    /// Lightweight index of historical files older than the startup lookback window; promoted to `TrackedFile` only if modified.
+    private var coldFiles: [String: ColdFile] = [:]
+    /// O(active) secondary indexes to avoid O(all files) scans on every publish/poll tick.
+    private var dirtyDatabasePaths: Set<String> = []
+    private var openDatabasePaths: Set<String> = []
+    private var hotFilePaths: Set<String> = []
+    private var todayFilePaths: Set<String> = []
+    private var unsupportedDatabasePaths: Set<String> = []
+    private var malformedLinesByPath: [String: Int] = [:]
+    private var trackedMalformedLines = 0
     /// Incremental directory walks, by root path.
     private var indexes: [String: DirectoryIndex] = [:]
     private var deduper = Deduper()
@@ -289,9 +306,15 @@ final class TranscriptSession {
         let threshold = todayStartMs - Self.startupLookbackMs
         for root in roots where root.enabled && root.available {
             let discovered = TranscriptDiscovery.files(at: scan(root), family: root.family)
-            for file in TranscriptDiscovery.mostRecent(discovered) where files[file.path] == nil {
+            for file in TranscriptDiscovery.mostRecent(discovered) where files[file.path] == nil && coldFiles[file.path] == nil {
                 summary.filesDiscovered += 1
                 var readsBacklog = file.stat.modifiedMs >= threshold
+                if !readsBacklog, root.family != .droid {
+                    // Historical files need neither a parser nor a reader until they are actually written to.
+                    coldFiles[file.path] = ColdFile(family: root.family, root: root.path, stat: file.stat, turnID: nextFileID)
+                    nextFileID &+= 1
+                    continue
+                }
                 let start: FileTailer.Start
                 if !readsBacklog {
                     start = .end(file.stat.size)
@@ -353,7 +376,10 @@ final class TranscriptSession {
             consumedBytes += job.size
             progress(min(1, Double(consumedBytes) / Double(totalBytes)))
             file.reader = result.reader
-            if file.family.isDatabase { file.lastReadNs = DispatchTime.now().uptimeNanoseconds }
+            if file.family.isDatabase {
+                file.lastReadNs = DispatchTime.now().uptimeNanoseconds
+                if file.reader.hasOpenConnection { openDatabasePaths.insert(file.path) }
+            }
             summary.filesRead += 1
             summary.bytesRead += Int64(result.read.bytesRead)
             if result.read.didReset { file.resetParser() }
@@ -366,6 +392,12 @@ final class TranscriptSession {
             let project = projectName(of: file)
             for upsert in upserts { deliver(upsert, project: project, live: false, agent: agentState(of: file)) }
             finishRead(of: file, result: result.read)
+            // Immediately release connection & historical step dictionaries for inactive databases seeded from earlier today.
+            if file.family.isDatabase, clock() - file.lastStat.modifiedMs > 60_000 {
+                file.reader.closeConnection()
+                openDatabasePaths.remove(file.path)
+                file.parser.compactIdleState()
+            }
         }
         decoder.cancel()
         decoder.waitForWorkers()
@@ -469,6 +501,9 @@ final class TranscriptSession {
             guard let (localPath, root) = localPath(forCanonical: path), handled.insert(localPath).inserted else { continue }
             if let file = files[localPath] {
                 changed = read(file, live: true) || changed
+            } else if coldFiles[localPath] != nil, let stat = root.family.stat(localPath) {
+                let file = promoteColdFile(localPath, stat: stat)
+                changed = read(file, live: true) || changed
             } else if let stat = root.family.stat(localPath) {
                 let file = track(DiscoveredFile(path: localPath, stat: stat), family: root.family, root: root.path, start: .beginning)
                 changed = read(file, live: true) || changed
@@ -480,27 +515,52 @@ final class TranscriptSession {
     /// Reads the databases whose changes arrived while their reads were throttled (METRICS 5.4).
     @discardableResult
     func readDirtyDatabases() -> Bool {
+        guard !dirtyDatabasePaths.isEmpty else { return false }
         let now = DispatchTime.now().uptimeNanoseconds
         var changed = false
-        for file in files.values.filter(\.isDirty).sorted(by: { $0.path < $1.path })
-        where now &- file.lastReadNs >= Self.databaseReadIntervalNs {
+        for path in dirtyDatabasePaths.sorted() {
+            guard let file = files[path], file.isDirty else {
+                dirtyDatabasePaths.remove(path)
+                continue
+            }
+            guard now &- file.lastReadNs >= Self.databaseReadIntervalNs else { continue }
             changed = read(file, live: true) || changed
         }
         return changed
     }
 
-    /// Closes database connections idle for a minute, then the least recently changed beyond the limit.
+    /// Closes database connections idle beyond `databaseIdleNs`, compacts their historical parser state,
+    /// and evicts least-recently-changed connections beyond `maxOpenDatabases`.
     private func closeIdleDatabases(nowNs: UInt64) {
-        var open = files.values.filter { $0.family.isDatabase && !$0.wholeReadInFlight && $0.reader.hasOpenConnection }
-        guard !open.isEmpty else { return }
-        for file in open where nowNs &- file.lastReadNs >= Self.databaseIdleNs { file.reader.closeConnection() }
-        open = open.filter { $0.reader.hasOpenConnection }
-        guard open.count > Self.maxOpenDatabases else { return }
-        open.sort { $0.lastStat.modifiedNs != $1.lastStat.modifiedNs ? $0.lastStat.modifiedNs < $1.lastStat.modifiedNs : $0.path < $1.path }
-        for file in open.prefix(open.count - Self.maxOpenDatabases) { file.reader.closeConnection() }
+        guard !openDatabasePaths.isEmpty else { return }
+        var open: [TrackedFile] = []
+        var compactedAny = false
+        for path in Array(openDatabasePaths) {
+            guard let file = files[path], file.family.isDatabase, file.reader.hasOpenConnection else {
+                openDatabasePaths.remove(path)
+                continue
+            }
+            guard !file.wholeReadInFlight else { continue }
+            if nowNs &- file.lastReadNs >= Self.databaseIdleNs {
+                file.reader.closeConnection()
+                openDatabasePaths.remove(path)
+                if file.parser.compactIdleState() { compactedAny = true }
+            } else {
+                open.append(file)
+            }
+        }
+        if open.count > Self.maxOpenDatabases {
+            open.sort { $0.lastStat.modifiedNs != $1.lastStat.modifiedNs ? $0.lastStat.modifiedNs < $1.lastStat.modifiedNs : $0.path < $1.path }
+            for file in open.prefix(open.count - Self.maxOpenDatabases) {
+                file.reader.closeConnection()
+                openDatabasePaths.remove(file.path)
+                if file.parser.compactIdleState() { compactedAny = true }
+            }
+        }
+        if compactedAny { malloc_zone_pressure_relief(nil, 0) }
     }
 
-    /// The 1-second fallback: stat files modified in the last two minutes.
+    /// The periodic fallback: stat only hot files modified in the last two minutes.
     @discardableResult
     func pollRecentFiles(nowMs: Int64) -> Bool {
         var changed = false
@@ -512,14 +572,23 @@ final class TranscriptSession {
         if let hermes { changed = apply(hermes.poll(nowMs: nowMs, deduper: &deduper), live: true) || changed }
         if let devin { changed = apply(devin.poll(deduper: &deduper), live: true) || changed }
         if let qoder { changed = apply(qoder.poll(deduper: &deduper), source: .qoder, live: true) || changed }
-        let hot = files.values.filter { nowMs - $0.lastStat.modifiedMs <= Self.hotWindowMs }
-        for file in hot.sorted(by: { $0.path < $1.path }) {
-            guard let stat = file.family.stat(file.path) else {
-                untrack(file.path)
-                changed = true
-                continue
+        if !hotFilePaths.isEmpty {
+            for path in hotFilePaths.sorted() {
+                guard let file = files[path] else {
+                    hotFilePaths.remove(path)
+                    continue
+                }
+                guard nowMs - file.lastStat.modifiedMs <= Self.hotWindowMs else {
+                    hotFilePaths.remove(path)
+                    continue
+                }
+                guard let stat = file.family.stat(file.path) else {
+                    untrack(file.path)
+                    changed = true
+                    continue
+                }
+                if file.hasChanged(comparedTo: stat) { changed = read(file, live: true) || changed }
             }
-            if file.hasChanged(comparedTo: stat) { changed = read(file, live: true) || changed }
         }
         changed = readDirtyDatabases() || changed
         closeIdleDatabases(nowNs: DispatchTime.now().uptimeNanoseconds)
@@ -544,14 +613,24 @@ final class TranscriptSession {
                     guard file.lastStat.modifiedMs >= recentSince || file.fileID % FileID(Self.recheckTurns) == turn,
                           let stat = root.family.stat(path) else { continue }
                     if file.hasChanged(comparedTo: stat) { changed = read(file, live: true) || changed }
+                } else if let cold = coldFiles[path] {
+                    guard cold.stat.modifiedMs >= recentSince || cold.turnID % FileID(Self.recheckTurns) == turn,
+                          let stat = root.family.stat(path) else { continue }
+                    if stat != cold.stat {
+                        let file = promoteColdFile(path, stat: stat)
+                        changed = read(file, live: true) || changed
+                    }
                 } else if let stat = root.family.stat(path) {
                     fresh.append((DiscoveredFile(path: path, stat: stat), root))
                 }
             }
         }
-        for path in files.keys where !seen.contains(path) {
+        for path in Array(files.keys) where !seen.contains(path) {
             untrack(path)
             changed = true
+        }
+        for path in Array(coldFiles.keys) where !seen.contains(path) {
+            coldFiles.removeValue(forKey: path)
         }
         fresh.sort { TranscriptDiscovery.startupOrder($0.0, $1.0) }
         for (discovered, root) in fresh {
@@ -637,6 +716,7 @@ final class TranscriptSession {
         guard candidates.count > TranscriptDiscovery.maxFiles else { return candidates }
         let ranked = candidates.compactMap { path -> DiscoveredFile? in
             if let file = files[path] { return DiscoveredFile(path: path, stat: file.lastStat) }
+            if let cold = coldFiles[path] { return DiscoveredFile(path: path, stat: cold.stat) }
             guard let stat = root.family.stat(path) else { return nil }
             return DiscoveredFile(path: path, stat: stat)
         }
@@ -659,6 +739,7 @@ final class TranscriptSession {
             }
             file.wholeReadInFlight = true
             file.isDirty = false
+            dirtyDatabasePaths.remove(file.path)
             if let stat = file.family.stat(file.path) { file.lastStat = stat }
             schedule(WholeFileRead(path: file.path, family: file.family, fileID: file.fileID, reader: file.reader))
             return false
@@ -712,11 +793,18 @@ final class TranscriptSession {
         let now = DispatchTime.now().uptimeNanoseconds
         if live, file.lastReadNs != 0, now &- file.lastReadNs < Self.databaseReadIntervalNs {
             file.isDirty = true
+            dirtyDatabasePaths.insert(file.path)
             return false
         }
         file.isDirty = false
+        dirtyDatabasePaths.remove(file.path)
         file.lastReadNs = now
         let (batch, result) = file.reader.readDatabase()
+        if file.reader.hasOpenConnection {
+            openDatabasePaths.insert(file.path)
+        } else {
+            openDatabasePaths.remove(file.path)
+        }
         if result.failed, file.family.stat(file.path) == nil {
             untrack(file.path)
             return true
@@ -784,6 +872,7 @@ final class TranscriptSession {
         } else if let stat = result.stat {
             file.lastStat = stat
         }
+        updateFileIndexes(for: file)
         syncAgent(file)
     }
 
@@ -835,7 +924,7 @@ final class TranscriptSession {
     var responses: [ResponseRecord] { engine.storedResponses }
 
     var malformedLines: Int {
-        files.values.reduce(removedMalformedLines) { $0 + $1.state.malformedLines } + (opencode?.malformedRows ?? 0)
+        removedMalformedLines + trackedMalformedLines + (opencode?.malformedRows ?? 0)
             + (openclaw?.malformedRows ?? 0) + (hermes?.malformedLines ?? 0) + (devin?.malformedLines ?? 0)
             + (qoder?.malformedLines ?? 0)
     }
@@ -848,7 +937,7 @@ final class TranscriptSession {
 
     /// Antigravity databases whose connection is open.
     var openDatabaseCount: Int {
-        files.values.filter { $0.family.isDatabase && $0.reader.hasOpenConnection }.count
+        openDatabasePaths.count
     }
 
     /// Sources with data this version cannot read: OpenCode, or an Antigravity database without its tables.
@@ -856,7 +945,7 @@ final class TranscriptSession {
         var sources: [SourceKind] = []
         if opencode?.hasUnsupported == true { sources.append(.opencode) }
         if zcode?.hasUnsupported == true { sources.append(.zcode) }
-        if enabledSources.contains(.antigravity), files.values.contains(where: { $0.family.isDatabase && $0.parser.isUnsupported }) {
+        if enabledSources.contains(.antigravity), !unsupportedDatabasePaths.isEmpty {
             sources.append(.antigravity)
         }
         if openclaw?.hasUnsupportedDatabase == true { sources.append(.openclaw) }
@@ -869,15 +958,25 @@ final class TranscriptSession {
     /// Qoder CLI and CodeBuddy Code count main sessions only (DESIGN 5).
     func sessionCounts(todayStartMs: Int64) -> [SourceKind: Int] {
         var counts: [SourceKind: Int] = [:]
-        for file in files.values {
+        var staleToday: [String] = []
+        for path in todayFilePaths {
+            guard let file = files[path] else {
+                staleToday.append(path)
+                continue
+            }
             let state = file.state
-            guard let last = state.lastLineMs, last >= todayStartMs, enabledSources.contains(state.source) else { continue }
+            guard let last = state.lastLineMs, last >= todayStartMs else {
+                staleToday.append(path)
+                continue
+            }
+            guard enabledSources.contains(state.source) else { continue }
             if file.family.writesWorkBuddyFormat || [.kimi, .grokBuild, .pi, .droid, .qoderCli].contains(file.family),
                state.isSubagent {
                 continue
             }
             counts[state.source, default: 0] += 1
         }
+        for path in staleToday { todayFilePaths.remove(path) }
         if let opencode, enabledSources.contains(.opencode) {
             counts[.opencode] = opencode.activeSessionCount(todayStartMs: todayStartMs)
         }
@@ -1062,6 +1161,55 @@ final class TranscriptSession {
 
     // MARK: - Tracking
 
+    private func promoteColdFile(_ path: String, stat: FileStat) -> TrackedFile {
+        let cold = coldFiles.removeValue(forKey: path)!
+        let start: FileTailer.Start
+        if cold.family.isDatabase {
+            start = .beginning
+        } else if stat.size >= cold.stat.size {
+            start = .end(cold.stat.size)
+        } else {
+            start = .beginning
+        }
+        return track(DiscoveredFile(path: path, stat: stat), family: cold.family, root: cold.root, start: start)
+    }
+
+    private func updateFileIndexes(for file: TrackedFile) {
+        let path = file.path
+        if clock() - file.lastStat.modifiedMs <= Self.hotWindowMs {
+            hotFilePaths.insert(path)
+        } else {
+            hotFilePaths.remove(path)
+        }
+        if let last = file.state.lastLineMs, last >= todayStartMs {
+            todayFilePaths.insert(path)
+        } else {
+            todayFilePaths.remove(path)
+        }
+        if file.family.isDatabase {
+            if file.reader.hasOpenConnection {
+                openDatabasePaths.insert(path)
+            } else {
+                openDatabasePaths.remove(path)
+            }
+            if file.parser.isUnsupported {
+                unsupportedDatabasePaths.insert(path)
+            } else {
+                unsupportedDatabasePaths.remove(path)
+            }
+        }
+        let currentMalformed = file.state.malformedLines
+        let previousMalformed = malformedLinesByPath[path] ?? 0
+        if currentMalformed != previousMalformed {
+            trackedMalformedLines += currentMalformed - previousMalformed
+            if currentMalformed > 0 {
+                malformedLinesByPath[path] = currentMalformed
+            } else {
+                malformedLinesByPath.removeValue(forKey: path)
+            }
+        }
+    }
+
     private func track(_ file: DiscoveredFile, family: TranscriptFamily, root: String, start: FileTailer.Start) -> TrackedFile {
         let tracked = TrackedFile(
             path: file.path, family: family, root: root, fileID: nextFileID, stat: file.stat, start: start,
@@ -1070,10 +1218,22 @@ final class TranscriptSession {
         nextFileID &+= 1
         if spendSink != nil, family == .codex { tracked.collectsQuotaLines = true }
         files[file.path] = tracked
+        if clock() - file.stat.modifiedMs <= Self.hotWindowMs {
+            hotFilePaths.insert(file.path)
+        }
         return tracked
     }
 
     private func untrack(_ path: String) {
+        coldFiles.removeValue(forKey: path)
+        dirtyDatabasePaths.remove(path)
+        openDatabasePaths.remove(path)
+        hotFilePaths.remove(path)
+        todayFilePaths.remove(path)
+        unsupportedDatabasePaths.remove(path)
+        if let prev = malformedLinesByPath.removeValue(forKey: path) {
+            trackedMalformedLines -= prev
+        }
         guard let file = files.removeValue(forKey: path) else { return }
         removedMalformedLines += file.state.malformedLines
         unreadablePaths.remove(path)

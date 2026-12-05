@@ -61,7 +61,11 @@ final class OrbsController {
     /// The orb Settings shows; the context menu's Settings item selects its orb here.
     var settingsSelection: String?
     /// Detected and enabled sources, in source order.
-    private(set) var availability = OrbAvailability(detected: SourceKind.allCases)
+    var availability: OrbAvailability {
+        guard let model else { return OrbAvailability(detected: SourceKind.allCases) }
+        let detected = model.store.snapshot.sources.filter { $0.enabled && !OrbSubset.isUnavailable($0) }.map(\.kind)
+        return OrbAvailability(detected: detected)
+    }
 
     /// Called after each change the windows animate.
     @ObservationIgnored var onChange: ((OrbsChange) -> Void)?
@@ -96,39 +100,47 @@ final class OrbsController {
         }
         loops.append(ObservationLoop { [weak self] in
             guard let self, let model = self.model else { return }
+            let visibleOrbs = model.settings.orbsVisible ? self.document.orbs.filter(\.visible) : []
+            guard !visibleOrbs.isEmpty else { return }
             let snapshot = model.store.snapshot
             _ = (model.settings.metric, model.settings.redlineOutput, model.settings.redlineTotal)
             // The money unit follows the currency, language, rates and subscription marks (DESIGN 9).
             _ = (model.cost.currency, model.cost.rate, model.l10n.language, model.settings.billableSources)
-            self.ingest(snapshot, model: model)
+            self.ingest(snapshot, model: model, orbs: visibleOrbs)
         })
         loops.append(ObservationLoop { [weak self] in
             guard let self, let model = self.model else { return }
-            model.setOrbSubsets(Set(self.document.orbs.compactMap { $0.sources.subsetKey(hosts: $0.hosts) }))
+            let visibleOrbs = model.settings.orbsVisible ? self.document.orbs.filter(\.visible) : []
+            model.setOrbSubsets(Set(visibleOrbs.compactMap { $0.sources.subsetKey(hosts: $0.hosts) }))
         })
         loops.append(ObservationLoop { [weak self] in
             guard let self, let model = self.model else { return }
-            let snapshot = model.visibleTraffic
             let settings = model.settings
-            _ = (settings.trafficEnabled, settings.trafficIncludeTools, settings.trafficUnit, self.document.orbs)
+            let visibleOrbs = settings.orbsVisible ? self.document.orbs.filter(\.visible) : []
+            guard !visibleOrbs.isEmpty else { return }
+            let snapshot = model.visibleTraffic
+            _ = (settings.trafficEnabled, settings.trafficIncludeTools, settings.trafficUnit)
             let now = Clock.now
-            for runtime in self.runtimes.values { runtime.ingestTraffic(snapshot, settings: settings, now: now) }
+            for orb in visibleOrbs { self.runtimes[orb.id]?.ingestTraffic(snapshot, settings: settings, now: now) }
         })
         loops.append(ObservationLoop { [weak self] in
             guard let self, let model = self.model else { return }
-            let orbs = self.document.orbs
-            let connected = Set(model.snapshot.hosts.filter { $0.isConnected && !$0.isLocal }.map(\.id))
-            for runtime in self.runtimes.values { runtime.ingestQuota(model.quota, connected: connected) }
-            // The light process listing runs only while a character orb could show the card (QUOTAS 6).
             let visible = model.settings.orbsVisible
-            model.quota.wantsCard = visible && orbs.contains { orb in
-                orb.visible && orb.style == .character && orb.characterReadouts.quota
+            let visibleOrbs = visible ? self.document.orbs.filter(\.visible) : []
+            // The light process listing runs only while a character orb could show the card (QUOTAS 6).
+            model.quota.wantsCard = visible && visibleOrbs.contains { orb in
+                orb.style == .character && orb.characterReadouts.quota
                     && QuotaController.sources.contains { orb.sources.sourceSet?.contains($0) ?? true }
             }
+            guard !visibleOrbs.isEmpty else { return }
+            let connected = Set(model.snapshot.hosts.filter { $0.isConnected && !$0.isLocal }.map(\.id))
+            for orb in visibleOrbs { self.runtimes[orb.id]?.ingestQuota(model.quota, connected: connected) }
         })
         listener = model.store.addEventListener { [weak self] event in
-            guard let self, let model = self.model else { return }
-            for runtime in self.runtimes.values { runtime.handle(event, isPreviewing: model.store.isPreviewing) }
+            guard let self, let model = self.model, model.settings.orbsVisible else { return }
+            for orb in self.document.orbs where orb.visible {
+                self.runtimes[orb.id]?.handle(event, isPreviewing: model.store.isPreviewing)
+            }
         }
     }
 
@@ -170,14 +182,12 @@ final class OrbsController {
 
     // MARK: Data
 
-    private func ingest(_ snapshot: SpeedSnapshot, model: AppModel) {
-        let detected = snapshot.sources.filter { $0.enabled && !OrbSubset.isUnavailable($0) }.map(\.kind)
-        let next = OrbAvailability(detected: detected)
-        if next != availability { availability = next }
+    private func ingest(_ snapshot: SpeedSnapshot, model: AppModel, orbs: [OrbConfig]) {
+        guard !orbs.isEmpty else { return }
         let previewing = model.store.isPreviewing
         let now = Clock.now
-        let characters = document.orbs.contains { $0.style == .character } ? model.characterInputs : nil
-        for orb in document.orbs {
+        let characters = orbs.contains { $0.style == .character } ? model.characterInputs : nil
+        for orb in orbs {
             runtimes[orb.id]?.ingest(snapshot, settings: model.settings, cost: model.cost, isPreviewing: previewing, now: now,
                                      characters: characters)
         }
@@ -545,10 +555,12 @@ final class OrbsController {
                 runtimes[orb.id] = OrbRuntime(config: orb)
             }
         }
-        if let model {
+        if let model, model.settings.orbsVisible {
+            let visibleOrbs = document.orbs.filter(\.visible)
+            guard !visibleOrbs.isEmpty else { return }
             let snapshot = model.store.snapshot
-            let characters = document.orbs.contains { $0.style == .character } ? model.characterInputs : nil
-            for orb in document.orbs {
+            let characters = visibleOrbs.contains { $0.style == .character } ? model.characterInputs : nil
+            for orb in visibleOrbs {
                 runtimes[orb.id]?.ingest(snapshot, settings: model.settings, cost: model.cost, isPreviewing: model.store.isPreviewing,
                                          now: Clock.now, characters: characters)
             }

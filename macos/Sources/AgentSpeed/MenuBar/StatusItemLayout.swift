@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 /// Geometry of the menu bar item (DESIGN section 3): `[gauge] [value] [unit]`, hugging its content. Every value is a
 /// whole point so the ring and the text baseline land on device pixels at any backing scale.
@@ -93,22 +94,61 @@ struct StatusItemLayout: Equatable {
     static var stackedValueFont: NSFont { stackedValueFont(fontSize: CGFloat(AppSettings.defaultBarFontSize), weight: AppSettings.defaultBarFontWeight) }
     static var stackedUnitFont: NSFont { stackedUnitFont(fontSize: CGFloat(AppSettings.defaultBarFontSize), weight: AppSettings.defaultBarFontWeight) }
 
+    private struct FontCacheKey: Hashable, Sendable {
+        let sizeTenths: Int
+        let weightRaw: Double
+        let monospaced: Bool
+    }
+
+    private struct WidthCacheKey: Hashable, Sendable {
+        let string: String
+        let fontSizeTenths: Int
+        let fontName: String
+        let kernHundredths: Int
+    }
+
+    private struct CachedFont: @unchecked Sendable {
+        let font: NSFont
+    }
+
+    private static let fontCache = OSAllocatedUnfairLock(initialState: [FontCacheKey: CachedFont]())
+    private static let widthCache = OSAllocatedUnfairLock(initialState: [WidthCacheKey: CGFloat]())
+
+    private static func cachedFont(size: CGFloat, weight: NSFont.Weight, monospaced: Bool) -> NSFont {
+        let key = FontCacheKey(
+            sizeTenths: Int((size * 10).rounded()),
+            weightRaw: Double(weight.rawValue),
+            monospaced: monospaced
+        )
+        let cached: CachedFont = fontCache.withLock { cache in
+            if let existing = cache[key] { return existing }
+            let font: NSFont = monospaced
+                ? .monospacedDigitSystemFont(ofSize: size, weight: weight)
+                : .systemFont(ofSize: size, weight: weight)
+            let wrapped = CachedFont(font: font)
+            if cache.count >= 64 { cache.removeAll(keepingCapacity: true) }
+            cache[key] = wrapped
+            return wrapped
+        }
+        return cached.font
+    }
+
     static func valueFont(fontSize: CGFloat, weight: BarFontWeight) -> NSFont {
-        .monospacedDigitSystemFont(ofSize: clampedFontSize(fontSize), weight: weight.nsWeight)
+        cachedFont(size: clampedFontSize(fontSize), weight: weight.nsWeight, monospaced: true)
     }
 
     static func unitFont(fontSize: CGFloat, weight: BarFontWeight) -> NSFont {
         let unitPt = ((clampedFontSize(fontSize) * 0.76).clamped(to: 8.0...11.0) * 2).rounded() / 2
-        return .systemFont(ofSize: unitPt, weight: weight.unitWeight)
+        return cachedFont(size: unitPt, weight: weight.unitWeight, monospaced: false)
     }
 
     static func stackedValueFont(fontSize: CGFloat, weight: BarFontWeight) -> NSFont {
-        .monospacedDigitSystemFont(ofSize: clampedFontSize(fontSize), weight: weight.nsWeight)
+        cachedFont(size: clampedFontSize(fontSize), weight: weight.nsWeight, monospaced: true)
     }
 
     static func stackedUnitFont(fontSize: CGFloat, weight: BarFontWeight) -> NSFont {
         let unitPt = ((clampedFontSize(fontSize) * 0.56).clamped(to: 6.5...8.0) * 2).rounded() / 2
-        return .systemFont(ofSize: unitPt, weight: weight.unitWeight)
+        return cachedFont(size: unitPt, weight: weight.unitWeight, monospaced: false)
     }
 
     static func stackedLineGap(fontSize: CGFloat) -> CGFloat {
@@ -203,9 +243,21 @@ struct StatusItemLayout: Equatable {
     }
 
     private static func width(of string: String, font: NSFont, kern: CGFloat = 0) -> CGFloat {
+        let key = WidthCacheKey(
+            string: string,
+            fontSizeTenths: Int((font.pointSize * 10).rounded()),
+            fontName: font.fontName,
+            kernHundredths: Int((kern * 100).rounded())
+        )
+        if let cached = widthCache.withLock({ $0[key] }) { return cached }
         var attrs: [NSAttributedString.Key: Any] = [.font: font]
         if kern != 0 { attrs[.kern] = kern }
-        return (string as NSString).size(withAttributes: attrs).width.rounded(.up)
+        let measured = (string as NSString).size(withAttributes: attrs).width.rounded(.up)
+        widthCache.withLock { cache in
+            if cache.count >= 256 { cache.removeAll(keepingCapacity: true) }
+            cache[key] = measured
+        }
+        return measured
     }
 }
 

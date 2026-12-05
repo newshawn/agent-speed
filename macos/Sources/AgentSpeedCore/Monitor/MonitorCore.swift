@@ -7,12 +7,12 @@ import os
 /// `@unchecked Sendable`: every mutable property is only touched on `queue`; the cancellation flag and the requested
 /// source sets are locked.
 final class MonitorCore: RemoteFeedSink, @unchecked Sendable {
-    static let publishInterval: DispatchTimeInterval = .milliseconds(500)
-    static let pollInterval: DispatchTimeInterval = .seconds(1)
-    static let rediscoveryInterval: DispatchTimeInterval = .seconds(10)
-    static let idlePublishInterval: DispatchTimeInterval = .seconds(2)
-    static let idlePollInterval: DispatchTimeInterval = .seconds(3)
-    static let idleRediscoveryInterval: DispatchTimeInterval = .seconds(30)
+    static let publishInterval: DispatchTimeInterval = .seconds(1)
+    static let pollInterval: DispatchTimeInterval = .seconds(2)
+    static let rediscoveryInterval: DispatchTimeInterval = .seconds(15)
+    static let idlePublishInterval: DispatchTimeInterval = .seconds(5)
+    static let idlePollInterval: DispatchTimeInterval = .seconds(10)
+    static let idleRediscoveryInterval: DispatchTimeInterval = .seconds(60)
     static let idleBackoffAfterMs: Int64 = 10_000
     static let changeDebounce: DispatchTimeInterval = .milliseconds(80)
     static let watcherLatency: TimeInterval = 0.1
@@ -49,6 +49,15 @@ final class MonitorCore: RemoteFeedSink, @unchecked Sendable {
     private var needsRescan = false
     private var flushScheduled = false
     /// When the earliest read that changed the engine since the last snapshot began (METRICS 11.9, Observations).
+    private struct IdlePublishKey: Equatable {
+        let todayStartMs: Int64
+        let today: TokenTotals
+        let peakToday: Rate
+        let agentCount: Int
+        let subsets: Set<SubsetKey>
+    }
+
+    private var lastIdleKey: IdlePublishKey?
     private var observedAtMs: Int64?
     private var remotePublishScheduled = false
 
@@ -198,6 +207,7 @@ final class MonitorCore: RemoteFeedSink, @unchecked Sendable {
         session = nil
         isLive = false
         isIdleCadence = false
+        lastIdleKey = nil
     }
 
     // MARK: - Change handling
@@ -317,13 +327,30 @@ final class MonitorCore: RemoteFeedSink, @unchecked Sendable {
         let (output, events) = session.advance(
             nowMs: Clock.milliseconds(now), todayStartMs: todayStartMs, emitsEvents: true, subsets: requested
         )
+        let hadObservation = observedAtMs != nil
+        let active = hadObservation || output.live.total > 0 || output.agents.contains { $0.phase != .idle }
+        if !active, events.isEmpty, output.history.allSatisfy({ $0.measured == .zero && $0.estimated == .zero }) {
+            let idleKey = IdlePublishKey(
+                todayStartMs: todayStartMs,
+                today: output.today,
+                peakToday: output.peakToday,
+                agentCount: output.agents.count,
+                subsets: requested
+            )
+            if lastIdleKey == idleKey {
+                updateIdleCadence(active: false)
+                return
+            }
+            lastIdleKey = idleKey
+        } else {
+            lastIdleKey = nil
+        }
         let context = SnapshotContext(session: session, todayStartMs: todayStartMs)
         var snapshot = SnapshotBuilder.running(output, context: context)
-        let hadObservation = observedAtMs != nil
         snapshot.observedAtMs = observedAtMs
         observedAtMs = nil
         mailbox.post(snapshot, events: events)
-        updateIdleCadence(active: hadObservation || output.live.total > 0 || output.agents.contains { $0.phase != .idle })
+        updateIdleCadence(active: active)
     }
 
     private func updateIdleCadence(active: Bool) {

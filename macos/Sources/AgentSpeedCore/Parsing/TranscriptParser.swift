@@ -274,6 +274,16 @@ struct TranscriptParser: Sendable {
         return changed
     }
 
+    /// Trims historical parser dictionaries for idle databases to bound steady-state memory.
+    @discardableResult
+    mutating func compactIdleState() -> Bool {
+        guard case .antigravity(var p) = machine else { return false }
+        machine = ._moving
+        let compacted = p.compactIdleState()
+        machine = .antigravity(p)
+        return compacted
+    }
+
     /// Counts a unit of input that could not be decoded at all, such as a corrupt zstd frame (METRICS 5.1).
     mutating func noteMalformedLine() {
         switch machine {
