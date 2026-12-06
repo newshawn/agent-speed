@@ -23,68 +23,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands {
     func applicationDidFinishLaunching(_ notification: Notification) {
         CharacterLayers.factory = { CharacterRenderer() }
         CharacterScreenLock.start()
-        if let directory = options.previewDirectory {
-            PreviewRenderer.run(into: directory)
-            NSApp.terminate(nil)
-            return
-        }
-        if let directory = options.orbFramesDirectory {
-            OrbFrameHarness.run(into: directory)
-            NSApp.terminate(nil)
-            return
-        }
-        if let directory = options.boardFramesDirectory {
-            BoardFrameHarness.run(into: directory)
-            NSApp.terminate(nil)
-            return
-        }
-        if let directory = options.boardBenchDirectory {
-            BoardBenchmark.start(into: directory)
-            return
-        }
-        if let demo = options.boardDemo {
-            BoardDemoHarness.start(demo)
-            return
-        }
-        if let directory = options.orbBenchDirectory {
-            OrbBenchmark.start(into: directory)
-            return
-        }
-        #if DEBUG
-        if let directory = options.heroCPUDirectory {
-            HeroLiveHarness.start(into: directory)
-            return
-        }
-        if let directory = options.heroFramesDirectory {
-            HeroFrameHarness.run(into: directory)
-            NSApp.terminate(nil)
-            return
-        }
-        if let directory = options.orbsDemoDirectory {
-            OrbsDemoHarness.start(into: directory)
-            return
-        }
-        if let directory = options.nameplatesDemoDirectory {
-            NameplatesDemoHarness.start(into: directory)
-            return
-        }
-        if let directory = options.motionHarnessDirectory {
-            MotionHarness.start(into: directory)
-            return
-        }
-        if let url = options.reportEndToEndURL {
-            ReportHarness.start(url: url)
-            return
-        }
-        if options.lanEndToEnd {
-            LanHarness.start()
-            return
-        }
-        if let directory = options.screenshotsDirectory {
-            ScreenshotHarness.run(into: directory, onlyHistory: options.screenshotsOnlyHistory)
-            return
-        }
-        #endif
         let model = Self.makeModel()
         model.commands = self
         self.model = model
@@ -116,8 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands {
     #if DEBUG
     /// Development runs: `AGENT_SPEED_OPEN_DASHBOARD=SECONDS` opens the dashboard after a delay,
     /// `AGENT_SPEED_OPEN_SETTINGS=PANE` opens Settings on that pane (`sources`, …) after two seconds,
-    /// `AGENT_SPEED_QUIT_AFTER=SECONDS` quits through the normal path (so shutdown runs as on ⌘Q),
-    /// `AGENT_SPEED_DASHBOARD_ANCHOR=SECONDS` opens the dashboard without the status item (`DashboardAnchorHarness`).
+    /// `AGENT_SPEED_QUIT_AFTER=SECONDS` quits through the normal path (so shutdown runs as on ⌘Q).
     private func scheduleDevelopmentActions() {
         let environment = ProcessInfo.processInfo.environment
         if let delay = environment["AGENT_SPEED_OPEN_DASHBOARD"].flatMap(Double.init) {
@@ -125,11 +62,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands {
         }
         if let pane = environment["AGENT_SPEED_OPEN_SETTINGS"].flatMap(SettingsPane.init(rawValue:)) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.showSettings(pane) }
-        }
-        if let delay = environment["AGENT_SPEED_DASHBOARD_ANCHOR"].flatMap(Double.init) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                if let model = self?.model { DashboardAnchorHarness.show(model: model) }
-            }
         }
         if let delay = environment["AGENT_SPEED_QUIT_AFTER"].flatMap(Double.init) {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { NSApp.terminate(nil) }

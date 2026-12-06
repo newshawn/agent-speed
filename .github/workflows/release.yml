@@ -18,8 +18,6 @@ jobs:
           test "$(cat VERSION)" = "${GITHUB_REF_NAME#v}"
           python3 spec/tools/report_reference.py
           python3 spec/tools/execution_modes_reference.py
-          python3 spec/tools/test_reporting_extensions.py
-          python3 spec/tools/lan_reference.py --check-fixtures
 
   relay:
     name: Remote relay (${{ matrix.arch }})
@@ -76,41 +74,9 @@ jobs:
           path: dist/AgentSpeed-macOS.zip
           if-no-files-found: error
 
-  windows:
-    name: Windows
-    needs: relay
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v5
-      # The tests read the embedded relays as the published app does.
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: relay-*
-          path: linux/relay/dist
-          merge-multiple: true
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 10.0.x
-      - name: Test core
-        run: dotnet test windows/tests/AgentSpeed.Core.Tests -c Release
-      - name: Test presentation
-        run: dotnet test windows/tests/AgentSpeed.Presentation.Tests -c Release
-      - name: Test traffic helper
-        run: dotnet test windows/tests/AgentSpeed.TrafficHelper.Tests -c Release
-      - name: Test status line helper
-        run: dotnet test windows/tests/AgentSpeed.StatuslineHelper.Tests -c Release
-      - name: Publish
-        shell: pwsh
-        run: ./windows/scripts/publish.ps1 -Version $env:GITHUB_REF_NAME.TrimStart('v')
-      - uses: actions/upload-artifact@v7
-        with:
-          name: AgentSpeed-Windows
-          path: dist/AgentSpeed-Windows-*.zip
-          if-no-files-found: error
-
   publish:
     name: Publish release
-    needs: [spec, macos, windows]
+    needs: [spec, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -96,9 +96,6 @@ struct AgentsSection: View {
             }
         }
         .animation(model.dashboardResizeMotion, value: rows.map(\.id))
-        #if DEBUG
-        .onReceive(NotificationCenter.default.publisher(for: MotionHarness.toggleAgents)) { _ in toggle() }
-        #endif
     }
 
     /// Under Reduce Motion nothing moves, so appearing rows carry their own fade.

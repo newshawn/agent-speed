@@ -117,7 +117,7 @@ for arch in "${RELAY_ARCHS[@]}"; do
     LC_ALL=C grep -a -q -x -F "$VERSION" <(strings -a "$relay") \
         || die "$relay was not built from version $VERSION." "Rebuild it with linux/relay/build-static.sh $arch."
 done
-for tool in swift lipo vtool xcrun codesign plutil ditto xattr strings od; do
+for tool in swift lipo vtool strip xcrun codesign plutil ditto xattr strings od; do
     command -v "$tool" >/dev/null 2>&1 || die "Required tool \"$tool\" was not found." "Install Xcode or the Xcode Command Line Tools."
 done
 [[ -f "$PLIST_TEMPLATE" ]] || die "Info.plist template not found at $PLIST_TEMPLATE."
@@ -142,10 +142,10 @@ if [[ -n "$PREBUILT_BINARY" ]]; then
     info "$HELPER_BINARY"
 else
     if [[ "$TARGET_ARCH" == "universal" ]]; then
-        SWIFT_FLAGS=(-c release --arch arm64 --arch x86_64 --package-path "$MACOS_DIR" --scratch-path "$SCRATCH_PATH")
+        SWIFT_FLAGS=(-c release --arch arm64 --arch x86_64 -Xlinker -dead_strip --package-path "$MACOS_DIR" --scratch-path "$SCRATCH_PATH")
         step "Building universal release (arm64 + x86_64)"
     else
-        SWIFT_FLAGS=(-c release --package-path "$MACOS_DIR" --scratch-path "$SCRATCH_PATH")
+        SWIFT_FLAGS=(-c release -Xlinker -dead_strip --package-path "$MACOS_DIR" --scratch-path "$SCRATCH_PATH")
         step "Building native release ($TARGET_ARCH)"
     fi
     swift build "${SWIFT_FLAGS[@]}" \
@@ -181,6 +181,8 @@ trap 'rm -rf "$STAMP_DIR"' EXIT
 vtool -set-build-version macos "$MINOS" "$EXPECTED_SDK" -replace -output "$STAMP_DIR/$EXECUTABLE" "$BINARY" \
     || die "Could not stamp the SDK version into the executable."
 BINARY="$STAMP_DIR/$EXECUTABLE"
+strip -x "$BINARY" \
+    || die "Could not strip local symbols from the executable."
 for arch in "${CHECK_ARCHS[@]}"; do
     STAMP="$(vtool -arch "$arch" -show-build "$BINARY" 2>/dev/null | awk '$1 == "minos" { minos = $2 } $1 == "sdk" { sdk = $2 } END { print minos " " sdk }')"
     read -r MINOS SDK <<< "$STAMP"
@@ -198,6 +200,8 @@ chmod 755 "$APP_DIR/Contents/MacOS/$EXECUTABLE"
 # The Claude Code status line helper (QUOTAS 5.1); the app copies it to its data folder when the bridge is on.
 cp "$HELPER_BINARY" "$APP_DIR/Contents/Helpers/$HELPER"
 chmod 755 "$APP_DIR/Contents/Helpers/$HELPER"
+strip -x "$APP_DIR/Contents/Helpers/$HELPER" \
+    || die "Could not strip local symbols from $HELPER."
 
 sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/$BUILD_NUMBER/g" \
     "$PLIST_TEMPLATE" > "$APP_DIR/Contents/Info.plist"
