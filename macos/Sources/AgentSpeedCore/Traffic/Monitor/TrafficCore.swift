@@ -44,7 +44,21 @@ final class TrafficCore: @unchecked Sendable {
     private var standby = false
     /// A sample arrived since sampling began or since the last failure: a cadence restart still reads as running.
     private var hasSampled = false
+    /// Idle snapshot dedupe key so unchanged zero-traffic ticks do not wake the main thread.
+    private struct IdleSnapshotKey: Equatable {
+        var machineLive: TrafficRate?
+        var machineToday: TrafficBytes
+        var processState: ProcessTrafficState
+        var sources: [SourceKind: SourceTraffic]
+        var agents: [String: AgentTraffic]
+        var dayStart: Date
+        var reportTotals: TrafficReportTotals
+        var machineAvailable: Bool
+        var quotaApps: QuotaApps?
+    }
+
     private var lastDay: String?
+    private var lastIdleSnapshotKey: IdleSnapshotKey?
     /// Diagnostics.
     private var ticks = 0
     private var firstTickNanos: UInt64 = 0
@@ -121,6 +135,7 @@ final class TrafficCore: @unchecked Sendable {
             engine.resetToday()
             if let day = engine.currentDay { engine.dropDays(except: [day]) }
             history.clear(nowMs: now)
+            lastIdleSnapshotKey = nil
             publishDays(force: true)
         }
     }
@@ -154,6 +169,7 @@ final class TrafficCore: @unchecked Sendable {
             timer?.cancel()
             timer = nil
             sampler.stop()
+            lastIdleSnapshotKey = nil
             mailbox.post(.off)
         }
     }
@@ -175,6 +191,7 @@ final class TrafficCore: @unchecked Sendable {
         lastActiveWallMs = wall
         standby = false
         hasSampled = false
+        lastIdleSnapshotKey = nil
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: Self.tickInterval, leeway: .milliseconds(200))
         timer.setEventHandler { [weak self] in self?.tick() }
@@ -220,7 +237,33 @@ final class TrafficCore: @unchecked Sendable {
                     inspector: processReader)
 
         persist(t: t)
-        mailbox.post(TrafficSnapshotBuilder.snapshot(engine: engine, wallMs: wall, state: processState, quotaApps: quotaApps))
+        let snapshot = TrafficSnapshotBuilder.snapshot(engine: engine, wallMs: wall, state: processState, quotaApps: quotaApps)
+        let isZeroLive = (snapshot.machineLive?.sum ?? 0) == 0
+            && snapshot.sources.values.allSatisfy { ($0.liveWithTools?.sum ?? 0) == 0 && ($0.liveOwn?.sum ?? 0) == 0 }
+            && snapshot.agents.values.allSatisfy { ($0.liveWithTools?.sum ?? 0) == 0 && ($0.liveOwn?.sum ?? 0) == 0 }
+        let hasZeroHistory = isZeroLive
+            && snapshot.machineHistory.allSatisfy { $0.rate == .zero }
+            && snapshot.sourceHistory.values.allSatisfy { $0.allSatisfy { $0.rate == .zero } }
+        if hasZeroHistory {
+            let idleKey = IdleSnapshotKey(
+                machineLive: snapshot.machineLive,
+                machineToday: snapshot.machineToday,
+                processState: snapshot.processState,
+                sources: snapshot.sources,
+                agents: snapshot.agents,
+                dayStart: snapshot.dayStart,
+                reportTotals: snapshot.reportTotals,
+                machineAvailable: snapshot.machineAvailable,
+                quotaApps: snapshot.quotaApps
+            )
+            if idleKey != lastIdleSnapshotKey {
+                lastIdleSnapshotKey = idleKey
+                mailbox.post(snapshot)
+            }
+        } else {
+            lastIdleSnapshotKey = nil
+            mailbox.post(snapshot)
+        }
         let spent = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - started
         if ticks == 0 { firstTickNanos = spent } else { tickNanos += spent }
         ticks += 1

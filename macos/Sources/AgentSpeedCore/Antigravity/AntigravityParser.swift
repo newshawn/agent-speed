@@ -28,6 +28,12 @@ struct AntigravityParser: Sendable {
     /// The last read found no `steps` table with the required columns (`unsupportedFormat`).
     private(set) var isUnsupported = false
 
+    private struct SortedExecutor: Sendable {
+        var lastStepIdx: Int64
+        var idx: Int64
+        var executor: AntigravityExecutor
+    }
+
     private var createdMs: Int64?
     private var trajectoryApplied = false
     private var latest: LatestStep?
@@ -35,6 +41,9 @@ struct AntigravityParser: Sendable {
     /// Step idx → the lowest `gen_metadata` idx whose `step_indices` contains it.
     private var generationOfStep: [UInt64: Int64] = [:]
     private var executors: [Int64: AntigravityExecutor] = [:]
+    private var sortedExecutors: [SortedExecutor] = []
+    private var maxTerminatedLastStepIdx: Int64?
+    private var executorsDirty = false
     private var emitted: [String: Emitted] = [:]
     /// Step idx whose malformed metadata was counted by an earlier read (open rows are read again).
     private var malformedSteps: Set<Int64> = []
@@ -107,6 +116,7 @@ struct AntigravityParser: Sendable {
                 if let exec = executors[id] { keptExecs[id] = exec }
             }
             executors = keptExecs
+            executorsDirty = true
         }
 
         return true
@@ -119,6 +129,7 @@ struct AntigravityParser: Sendable {
             trajectoryApplied = true
             apply(trajectory)
         }
+        let hadPreviousEmitted = !emitted.isEmpty
         var modelsChanged = false
         for row in batch.generations {
             guard let value = row.value else { continue }
@@ -143,8 +154,10 @@ struct AntigravityParser: Sendable {
                 continue
             }
             executors[row.idx] = executor
+            executorsDirty = true
             modelsChanged = true
         }
+        ensureExecutorIndex()
         var counted: Set<Int64> = []
         for row in batch.steps {
             guard let value = row.metadata else { continue }
@@ -158,7 +171,7 @@ struct AntigravityParser: Sendable {
             step(row, metadata: metadata, deduper: &deduper, emit: emit)
         }
         malformedSteps.formUnion(counted)
-        if modelsChanged { resolveModels(emit: emit) }
+        if modelsChanged && hadPreviousEmitted { resolveModels(emit: emit) }
         updateAgentModel()
         updatePhase()
     }
@@ -208,23 +221,26 @@ struct AntigravityParser: Sendable {
         }
         if AntigravityStep.failedStatuses.contains(row.status) { startMs = nil }
         let claim = deduper.claim(key, for: fileID)
+        let (resolvedModel, resolvedModes) = modelAndModes(forStep: row.idx, usage: usage)
         let record = ResponseRecord(
-            key: key, source: .antigravity, agentId: agentId, model: model(forStep: row.idx), startMs: startMs,
-            endMs: endMs, usage: usage.tokens, isFinal: true, modes: modes(forStep: row.idx, usage: usage)
+            key: key, source: .antigravity, agentId: agentId, model: resolvedModel, startMs: startMs,
+            endMs: endMs, usage: usage.tokens, isFinal: true, modes: resolvedModes
         )
         let previous = emitted[key]
         emitted[key] = Emitted(idx: row.idx, usage: usage, record: record)
         if previous?.record != record { emit(ResponseUpsert(record: record, isCompletion: claim == .new)) }
     }
 
-    /// `chat_model.response_model` (else `model_display_name`) of the lowest generation listing the step, else the
-    /// planner model of the executor run with the smallest `last_step_idx >=` the step (ties: lowest idx).
-    private func model(forStep idx: Int64) -> String? {
-        generation(ofStep: idx)?.model ?? executor(coveringStep: idx)?.model
-    }
-
-    private func modes(forStep idx: Int64, usage: AntigravityUsage) -> ExecutionModes {
-        AntigravityEffort.modes(generation: generation(ofStep: idx), executor: executor(coveringStep: idx), usage: usage)
+    /// Resolves both model and execution modes in one lookup, avoiding `executor(coveringStep:)` when the step's
+    /// generation already specifies both model and effort label.
+    private func modelAndModes(forStep idx: Int64, usage: AntigravityUsage) -> (String?, ExecutionModes) {
+        let gen = generation(ofStep: idx)
+        let hasModel = gen?.model != nil
+        let hasLabelEffort = gen?.label.flatMap(AntigravityEffort.word(ofLabel:)) != nil
+        let exec = (hasModel && hasLabelEffort) ? nil : executor(coveringStep: idx)
+        let model = gen?.model ?? exec?.model
+        let modes = AntigravityEffort.modes(generation: gen, executor: exec, usage: usage)
+        return (model, modes)
     }
 
     /// The lowest generation listing the step.
@@ -233,14 +249,38 @@ struct AntigravityParser: Sendable {
         return generationOfStep[UInt64(idx)].flatMap { generations[$0] }
     }
 
-    /// The executor run with the smallest `last_step_idx >=` the step (ties: lowest idx).
-    private func executor(coveringStep idx: Int64) -> AntigravityExecutor? {
-        var best: (last: Int64, idx: Int64, executor: AntigravityExecutor)?
-        for (executorIdx, executor) in executors where executor.lastStepIdx >= idx {
-            if let current = best, (current.last, current.idx) <= (executor.lastStepIdx, executorIdx) { continue }
-            best = (executor.lastStepIdx, executorIdx, executor)
+    /// Rebuilds the sorted executor index and termination watermark when `executors` changed.
+    private mutating func ensureExecutorIndex() {
+        guard executorsDirty else { return }
+        executorsDirty = false
+        var list: [SortedExecutor] = []
+        list.reserveCapacity(executors.count)
+        var maxTerminated: Int64?
+        for (executorIdx, executor) in executors {
+            list.append(SortedExecutor(lastStepIdx: executor.lastStepIdx, idx: executorIdx, executor: executor))
+            if executor.terminationReason != 0 {
+                maxTerminated = max(maxTerminated ?? executor.lastStepIdx, executor.lastStepIdx)
+            }
         }
-        return best?.executor
+        list.sort { ($0.lastStepIdx, $0.idx) < ($1.lastStepIdx, $1.idx) }
+        sortedExecutors = list
+        maxTerminatedLastStepIdx = maxTerminated
+    }
+
+    /// The executor run with the smallest `last_step_idx >=` the step (ties: lowest idx), via binary search.
+    private func executor(coveringStep idx: Int64) -> AntigravityExecutor? {
+        guard !sortedExecutors.isEmpty else { return nil }
+        var lo = 0
+        var hi = sortedExecutors.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if sortedExecutors[mid].lastStepIdx < idx {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        return lo < sortedExecutors.count ? sortedExecutors[lo].executor : nil
     }
 
     private mutating func rebuildGenerationIndex() {
@@ -254,9 +294,9 @@ struct AntigravityParser: Sendable {
 
     /// A later read may name the model or the effort of an earlier response: the response is updated (METRICS 4.4).
     private mutating func resolveModels(emit: (ResponseUpsert) -> Void) {
+        ensureExecutorIndex()
         for (key, entry) in emitted.sorted(by: { ($0.value.idx, $0.key) < ($1.value.idx, $1.key) }) {
-            let model = model(forStep: entry.idx)
-            let modes = modes(forStep: entry.idx, usage: entry.usage)
+            let (model, modes) = modelAndModes(forStep: entry.idx, usage: entry.usage)
             guard model != entry.record.model || modes != entry.record.modes else { continue }
             var record = entry.record
             record.model = model
@@ -287,7 +327,7 @@ struct AntigravityParser: Sendable {
             state.setPhase(.idle, at: at)
             return
         }
-        if executors.values.contains(where: { $0.terminationReason != 0 && $0.lastStepIdx >= latest.idx }) {
+        if let maxTerm = maxTerminatedLastStepIdx, maxTerm >= latest.idx {
             state.setPhase(.idle, at: at)
             return
         }

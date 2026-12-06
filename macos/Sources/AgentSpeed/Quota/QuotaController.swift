@@ -62,7 +62,13 @@ final class QuotaController {
     var confirmsCli = false
 
     /// An orb shows (or could show) the 額度 card: the light process listing runs while traffic keeps no table.
-    @ObservationIgnored var wantsCard = false
+    @ObservationIgnored var wantsCard = false {
+        didSet {
+            if wantsCard, !oldValue, isLive, appsSeenMs.map({ Self.nowMs() - $0 >= 15_000 }) ?? true {
+                tick(force: true)
+            }
+        }
+    }
     /// The dashboard is open: vendor requests may run while no agent does (QUOTAS 9.1).
     @ObservationIgnored var dashboardOpen = false {
         didSet { if dashboardOpen, !oldValue, isLive { tick(force: true) } }
@@ -83,6 +89,7 @@ final class QuotaController {
     @ObservationIgnored private var roundInFlight = false
     @ObservationIgnored private var desktopWasRunning: Bool?
     @ObservationIgnored private var appsSeenMs: Int64?
+    @ObservationIgnored private var lastProcessScanMs: Int64?
     @ObservationIgnored private var loops: [ObservationLoop] = []
     @ObservationIgnored private(set) var isLive = false
 
@@ -232,13 +239,36 @@ final class QuotaController {
         if !force, !dashboardOpen, !wantsCard, !settings.quotaClaudeCli, store.snapshot.agents.isEmpty, ticks % 6 != 0 { return }
         let every15s = force || ticks % 3 == 0
         let everyMinute = force || ticks % 12 == 0
+        let uiActive = dashboardOpen || wantsCard
         let tableApps = traffic.snapshot.enabled ? traffic.snapshot.quotaApps : nil
         if let tableApps {
             applyApps(tableApps)
             appsSeenMs = now
+        } else if every15s {
+            // Zero-syscall GUI app detection via LaunchServices cache keeps desktop app presence fresh without
+            // scanning ~800 PIDs via `proc_listallpids` in the background.
+            let ws = Self.runningWorkspaceApps()
+            var next = apps
+            next.claudeDesktop = ws.claudeDesktop
+            next.devinDesktop = ws.devinDesktop
+            next.codex = ws.codex || next.agents.contains(.codex)
+            applyApps(next)
         }
         // Without any process listing lately, Desktop may be running: its cache is searched as if it were.
         let appsKnown = appsSeenMs.map { now - $0 < 60_000 } ?? false
+        let needsProcessScan: Bool
+        if tableApps == nil, wantsCard || !settings.quotaRoutes.isEmpty {
+            if uiActive {
+                needsProcessScan = every15s
+            } else {
+                // Background mode (dashboard closed, no orb quota card): align full PID scan to the 5-minute
+                // vendor cadence instead of scanning ~800 PIDs every 15 s / 30 s.
+                needsProcessScan = force || (lastProcessScanMs.map { now - $0 >= QuotaCadence.intervalMs } ?? true)
+            }
+        } else {
+            needsProcessScan = false
+        }
+        if needsProcessScan { lastProcessScanMs = now }
         let request = QuotaWorker.Request(
             nowMs: now,
             desktop: settings.showsQuota(.claudeDesktop),
@@ -248,7 +278,7 @@ final class QuotaController {
             bridgeStatus: settings.quotaClaudeCli && everyMinute,
             codexSignIn: every15s && settings.showsQuota(.codex),
             claudeSignIn: every15s && settings.showsQuota(.claudeCode),
-            scanProcesses: every15s && tableApps == nil && (wantsCard || !settings.quotaRoutes.isEmpty)
+            scanProcesses: needsProcessScan
         )
         roundInFlight = true
         worker.run(request) { result in
@@ -256,7 +286,7 @@ final class QuotaController {
                 MainActor.assumeIsolated { self?.apply(result) }
             }
         }
-        if every15s, !force { runVendorRound(nowMs: now) }
+        if !force, uiActive ? every15s : everyMinute { runVendorRound(nowMs: now) }
     }
 
     private func apply(_ result: QuotaWorker.Result) {
@@ -292,6 +322,23 @@ final class QuotaController {
 
     private func applyApps(_ next: QuotaApps) {
         if apps != next { apps = next }
+    }
+
+    private static func runningWorkspaceApps() -> (claudeDesktop: Bool, codex: Bool, devinDesktop: Bool) {
+        var claudeDesktop = false
+        var codex = false
+        var devinDesktop = false
+        for app in NSWorkspace.shared.runningApplications {
+            guard let path = app.executableURL?.path.lowercased() else { continue }
+            if path == "/applications/claude.app/contents/macos/claude" {
+                claudeDesktop = true
+            } else if path == "/applications/codex.app/contents/macos/codex" {
+                codex = true
+            } else if path == "/applications/devin.app/contents/macos/devin" {
+                devinDesktop = true
+            }
+        }
+        return (claudeDesktop, codex, devinDesktop)
     }
 
     /// Claude Desktop's main process appeared since the last round: its cache is searched again (QUOTAS 4.4).

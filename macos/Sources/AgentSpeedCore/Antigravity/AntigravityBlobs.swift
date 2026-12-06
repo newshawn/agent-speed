@@ -36,6 +36,18 @@ enum AntigravityBlobs {
         extraction(try? executorMetadata(blob))
     }
 
+    /// Top-level `termination_reason` (field 1) and `last_step_idx` (field 3) of `executor_metadata.data`, skimmed
+    /// from field headers without reading field 10 (`cascade_config`).
+    struct ExecutorHeader: Equatable, Sendable {
+        var terminationReason: Int64 = 0
+        var lastStepIdx: Int64 = 0
+    }
+
+    static func skimExecutorHeader(length: Int, read: @escaping (Int, Int) throws -> [UInt8]) -> LineExtraction<ExecutorHeader> {
+        var skim = ExecutorHeaderSkim(length: length, read: read)
+        return extraction(try? skim.run())
+    }
+
     /// `CortexTrajectoryMetadata` of `trajectory_metadata_blob.data`.
     static func trajectory(_ blob: UnsafeRawBufferPointer) -> LineExtraction<AntigravityTrajectory> {
         extraction(try? trajectoryMetadata(blob))
@@ -83,75 +95,240 @@ enum AntigravityBlobs {
 
     /// Nil when a token count is implausible.
     private static func step(_ blob: UnsafeRawBufferPointer) throws(ProtobufError) -> AntigravityStepMetadata? {
-        let message = try ProtobufMessage(blob)
+        var reader = ProtobufReader(blob)
+        var createdPayload: UnsafeRawBufferPointer?
+        var viewablePayload: UnsafeRawBufferPointer?
+        var finishedPayload: UnsafeRawBufferPointer?
+        var completedPayload: UnsafeRawBufferPointer?
+        var lastChunkPayload: UnsafeRawBufferPointer?
+        var startedPayload: UnsafeRawBufferPointer?
+        var usagePayload: UnsafeRawBufferPointer?
+        while let field = try reader.next() {
+            guard field.wire == .lengthDelimited else { continue }
+            switch field.number {
+            case 1: createdPayload = field.payload
+            case 6: viewablePayload = field.payload
+            case 7: finishedPayload = field.payload
+            case 8: completedPayload = field.payload
+            case 9: usagePayload = field.payload
+            case 22: lastChunkPayload = field.payload
+            case 32: startedPayload = field.payload
+            default: break
+            }
+        }
         var step = AntigravityStepMetadata()
-        step.createdMs = try message.timestampMs(1)
-        step.viewableMs = try message.timestampMs(6)
-        step.finishedGeneratingMs = try message.timestampMs(7)
-        step.completedMs = try message.timestampMs(8)
-        step.lastCompletedChunkMs = try message.timestampMs(22)
-        step.startedMs = try message.timestampMs(32)
-        if let usage = try message.message(9) {
-            let input = usage.uint(2), output = usage.uint(3), cacheRead = usage.uint(5)
-            let thinking = usage.uint(9), response = usage.uint(10)
-            guard input <= maxTokens, output <= maxTokens, cacheRead <= maxTokens, thinking <= maxTokens,
-                  response <= maxTokens else { return nil }
-            step.usage = AntigravityUsage(
-                input: Int64(input), output: Int64(output), cacheRead: Int64(cacheRead), thinking: Int64(thinking),
-                response: Int64(response), key: nonEmpty(usage.string(11)) ?? nonEmpty(usage.string(7)),
-                tier: nonEmpty(usage.string(13))
-            )
+        if let p = createdPayload { step.createdMs = try decodeTimestamp(p) }
+        if let p = viewablePayload { step.viewableMs = try decodeTimestamp(p) }
+        if let p = finishedPayload { step.finishedGeneratingMs = try decodeTimestamp(p) }
+        if let p = completedPayload { step.completedMs = try decodeTimestamp(p) }
+        if let p = lastChunkPayload { step.lastCompletedChunkMs = try decodeTimestamp(p) }
+        if let p = startedPayload { step.startedMs = try decodeTimestamp(p) }
+        if let p = usagePayload {
+            guard let usage = try decodeUsage(p) else { return nil }
+            step.usage = usage
         }
         return step
     }
 
+    private static func decodeTimestamp(_ blob: UnsafeRawBufferPointer) throws(ProtobufError) -> Int64? {
+        var reader = ProtobufReader(blob)
+        var seconds: Int64 = 0
+        var nanos: Int64 = 0
+        while let field = try reader.next() {
+            guard field.wire == .varint else { continue }
+            if field.number == 1 {
+                seconds = Int64(bitPattern: field.varint)
+            } else if field.number == 2 {
+                nanos = Int64(bitPattern: field.varint)
+            }
+        }
+        guard seconds > 0 else { return nil }
+        let (whole, overflow) = seconds.multipliedReportingOverflow(by: 1000)
+        let (total, carry) = whole.addingReportingOverflow((0...999_999_999).contains(nanos) ? nanos / 1_000_000 : 0)
+        return overflow || carry ? nil : total
+    }
+
+    private static func decodeUsage(_ blob: UnsafeRawBufferPointer) throws(ProtobufError) -> AntigravityUsage? {
+        var reader = ProtobufReader(blob)
+        var input: UInt64 = 0
+        var output: UInt64 = 0
+        var cacheRead: UInt64 = 0
+        var thinking: UInt64 = 0
+        var response: UInt64 = 0
+        var messageId: UnsafeRawBufferPointer?
+        var responseId: UnsafeRawBufferPointer?
+        var tier: UnsafeRawBufferPointer?
+        while let field = try reader.next() {
+            switch (field.number, field.wire) {
+            case (2, .varint): input = field.varint
+            case (3, .varint): output = field.varint
+            case (5, .varint): cacheRead = field.varint
+            case (9, .varint): thinking = field.varint
+            case (10, .varint): response = field.varint
+            case (7, .lengthDelimited): messageId = field.payload
+            case (11, .lengthDelimited): responseId = field.payload
+            case (13, .lengthDelimited): tier = field.payload
+            default: break
+            }
+        }
+        guard input <= maxTokens, output <= maxTokens, cacheRead <= maxTokens, thinking <= maxTokens,
+              response <= maxTokens else { return nil }
+        return AntigravityUsage(
+            input: Int64(input), output: Int64(output), cacheRead: Int64(cacheRead), thinking: Int64(thinking),
+            response: Int64(response), key: nonEmpty(responseId) ?? nonEmpty(messageId),
+            tier: nonEmpty(tier)
+        )
+    }
+
     private static func generationMetadata(_ blob: UnsafeRawBufferPointer) throws(ProtobufError) -> AntigravityGeneration {
-        let message = try ProtobufMessage(blob)
-        let chat = try message.message(1)
-        var generation = AntigravityGeneration(stepIndices: Set(try message.repeatedUInt(2)))
-        if let chat {
-            generation.responseModel = nonEmpty(chat.string(19))
-            generation.label = nonEmpty(chat.string(21))
+        var reader = ProtobufReader(blob)
+        var chatPayload: UnsafeRawBufferPointer?
+        var stepIndices: Set<UInt64> = []
+        while let field = try reader.next() {
+            if field.number == 1, field.wire == .lengthDelimited {
+                chatPayload = field.payload
+            } else if field.number == 2 {
+                switch field.wire {
+                case .varint:
+                    stepIndices.insert(field.varint)
+                case .lengthDelimited:
+                    var position = 0
+                    while position < field.payload.count {
+                        stepIndices.insert(try ProtobufReader.varint(field.payload, at: &position))
+                    }
+                case .fixed64, .fixed32:
+                    break
+                }
+            }
+        }
+        var generation = AntigravityGeneration(stepIndices: stepIndices)
+        if let chatPayload {
+            var chatReader = ProtobufReader(chatPayload)
+            var responsePayload: UnsafeRawBufferPointer?
+            var labelPayload: UnsafeRawBufferPointer?
+            while let field = try chatReader.next() {
+                guard field.wire == .lengthDelimited else { continue }
+                if field.number == 19 {
+                    responsePayload = field.payload
+                } else if field.number == 21 {
+                    labelPayload = field.payload
+                }
+            }
+            generation.responseModel = nonEmpty(responsePayload)
+            generation.label = nonEmpty(labelPayload)
             generation.model = generation.responseModel ?? generation.label
         }
         return generation
     }
 
     private static func executorMetadata(_ blob: UnsafeRawBufferPointer) throws(ProtobufError) -> AntigravityExecutor {
-        let message = try ProtobufMessage(blob)
-        let planner = try message.message(10)?.message(1)
-        let override = try planner?.message(56)
+        var reader = ProtobufReader(blob)
+        var terminationReason: Int64 = 0
+        var lastStepIdx: Int64 = 0
+        var cascadePayload: UnsafeRawBufferPointer?
+        while let field = try reader.next() {
+            switch (field.number, field.wire) {
+            case (1, .varint): terminationReason = Int64(bitPattern: field.varint)
+            case (3, .varint): lastStepIdx = Int64(bitPattern: field.varint)
+            case (10, .lengthDelimited): cascadePayload = field.payload
+            default: break
+            }
+        }
+        var model: String?
+        var thinking: String?
+        if let cascadePayload {
+            var cascadeReader = ProtobufReader(cascadePayload)
+            var plannerPayload: UnsafeRawBufferPointer?
+            while let field = try cascadeReader.next() {
+                if field.number == 1, field.wire == .lengthDelimited { plannerPayload = field.payload }
+            }
+            if let plannerPayload {
+                var plannerReader = ProtobufReader(plannerPayload)
+                var modelPayload: UnsafeRawBufferPointer?
+                var overridePayload: UnsafeRawBufferPointer?
+                while let field = try plannerReader.next() {
+                    guard field.wire == .lengthDelimited else { continue }
+                    if field.number == 28 {
+                        modelPayload = field.payload
+                    } else if field.number == 56 {
+                        overridePayload = field.payload
+                    }
+                }
+                model = nonEmpty(modelPayload)
+                if let overridePayload {
+                    var overrideReader = ProtobufReader(overridePayload)
+                    var thinkingLevel: Int64 = 0
+                    while let field = try overrideReader.next() {
+                        if field.number == 19, field.wire == .varint {
+                            thinkingLevel = Int64(bitPattern: field.varint)
+                        }
+                    }
+                    thinking = AntigravityEffort.token(thinkingLevel: thinkingLevel)
+                }
+            }
+        }
         return AntigravityExecutor(
-            terminationReason: message.int(1),
-            lastStepIdx: message.int(3),
-            model: planner.flatMap { nonEmpty($0.string(28)) },
-            thinking: override.flatMap { AntigravityEffort.token(thinkingLevel: $0.int(19)) }
+            terminationReason: terminationReason,
+            lastStepIdx: lastStepIdx,
+            model: model,
+            thinking: thinking
         )
     }
 
     private static func trajectoryMetadata(_ blob: UnsafeRawBufferPointer) throws(ProtobufError) -> AntigravityTrajectory {
-        let message = try ProtobufMessage(blob)
-        let workspace = try message.message(1, first: true)
+        var reader = ProtobufReader(blob)
+        var workspacePayload: UnsafeRawBufferPointer?
+        var createdPayload: UnsafeRawBufferPointer?
+        var parentPayload: UnsafeRawBufferPointer?
+        var uriPayload: UnsafeRawBufferPointer?
+        var hasSubagentSpec = false
+        var nestingDepth: Int64 = 0
+        while let field = try reader.next() {
+            switch (field.number, field.wire) {
+            case (1, .lengthDelimited):
+                if workspacePayload == nil { workspacePayload = field.payload }
+            case (2, .lengthDelimited):
+                createdPayload = field.payload
+            case (5, .lengthDelimited):
+                parentPayload = field.payload
+            case (7, .lengthDelimited):
+                if uriPayload == nil { uriPayload = field.payload }
+            case (8, .lengthDelimited):
+                hasSubagentSpec = true
+            case (17, .varint):
+                nestingDepth = Int64(bitPattern: field.varint)
+            default:
+                break
+            }
+        }
+        // Validate the first workspace message unconditionally to match ProtobufMessage.message(1, first: true).
+        var workspaceUriPayload: UnsafeRawBufferPointer?
+        if let workspacePayload {
+            var wsReader = ProtobufReader(workspacePayload)
+            while let field = try wsReader.next() {
+                if field.number == 1, field.wire == .lengthDelimited { workspaceUriPayload = field.payload }
+            }
+        }
         var trajectory = AntigravityTrajectory()
-        trajectory.createdMs = try message.timestampMs(2)
-        if let field = message.first(7, wire: .lengthDelimited) {
-            let uri = String(decoding: field.payload, as: UTF8.self)
+        if let createdPayload { trajectory.createdMs = try decodeTimestamp(createdPayload) }
+        if let uriPayload {
+            let uri = String(decoding: uriPayload, as: UTF8.self)
             trajectory.project = uriBasename(uri)
             if trajectory.project != nil { trajectory.cwdPath = filePath(ofURI: uri) }
         }
-        if trajectory.project == nil, let workspace {
-            let uri = workspace.string(1)
+        if trajectory.project == nil, workspacePayload != nil {
+            let uri = workspaceUriPayload.map { String(decoding: $0, as: UTF8.self) } ?? ""
             trajectory.project = uriBasename(uri)
             if trajectory.project != nil { trajectory.cwdPath = filePath(ofURI: uri) }
         }
-        trajectory.parentConversationId = nonEmpty(message.string(5))
-        trajectory.isSubagent = trajectory.parentConversationId != nil || message.int(17) > 0
-            || message.last(8, wire: .lengthDelimited) != nil
+        trajectory.parentConversationId = nonEmpty(parentPayload)
+        trajectory.isSubagent = trajectory.parentConversationId != nil || nestingDepth > 0 || hasSubagentSpec
         return trajectory
     }
 
-    private static func nonEmpty(_ value: String) -> String? {
-        value.isEmpty ? nil : value
+    private static func nonEmpty(_ payload: UnsafeRawBufferPointer?) -> String? {
+        guard let payload, payload.count > 0 else { return nil }
+        return String(decoding: payload, as: UTF8.self)
     }
 
     // MARK: - URIs
@@ -304,6 +481,74 @@ private struct GenerationSkim {
         default:
             throw ProtobufError.unsupportedWireType(wire)
         }
+    }
+
+    private static func varint(_ bytes: [UInt8], _ i: inout Int) throws -> UInt64 {
+        var value: UInt64 = 0
+        for shift in stride(from: UInt64(0), through: 63, by: 7) {
+            guard i < bytes.count else { throw ProtobufError.truncated }
+            let byte = bytes[i]
+            i += 1
+            value |= UInt64(byte & 0x7F) << shift
+            if byte & 0x80 == 0 { return value }
+        }
+        throw ProtobufError.overlongVarint
+    }
+}
+
+/// Walks an `ExecutorMetadata` blob's top-level field headers via incremental blob I/O, reading only
+/// `termination_reason` (field 1) and `last_step_idx` (field 3) and skipping length-delimited payloads such as
+/// `cascade_config` (field 10, ~96.7% of the blob) by length alone.
+private struct ExecutorHeaderSkim {
+    let length: Int
+    let read: (Int, Int) throws -> [UInt8]
+    private var reads = 0
+
+    init(length: Int, read: @escaping (Int, Int) throws -> [UInt8]) {
+        self.length = length
+        self.read = read
+    }
+
+    mutating func run() throws -> AntigravityBlobs.ExecutorHeader {
+        var header = AntigravityBlobs.ExecutorHeader()
+        var position = 0
+        while position < length {
+            let head = try take(position, min(20, length - position))
+            var i = 0
+            let key = try Self.varint(head, &i)
+            let number = key >> 3
+            guard number != 0 else { throw ProtobufError.fieldNumberZero }
+            let wire = UInt8(key & 7)
+            switch wire {
+            case 0:
+                let value = try Self.varint(head, &i)
+                if number == 1 {
+                    header.terminationReason = Int64(bitPattern: value)
+                } else if number == 3 {
+                    header.lastStepIdx = Int64(bitPattern: value)
+                }
+                position += i
+            case 1, 5:
+                let size = wire == 1 ? 8 : 4
+                guard size <= length - position - i else { throw ProtobufError.truncated }
+                position += i + size
+            case 2:
+                let size = try Self.varint(head, &i)
+                guard size <= UInt64(length - position - i) else { throw ProtobufError.truncated }
+                position += i + Int(size)
+            default:
+                throw ProtobufError.unsupportedWireType(wire)
+            }
+        }
+        return header
+    }
+
+    private mutating func take(_ offset: Int, _ size: Int) throws -> [UInt8] {
+        reads += 1
+        guard reads <= AntigravityBlobs.maxSkimReads else { throw ProtobufError.truncated }
+        let bytes = try read(offset, size)
+        guard bytes.count == size else { throw ProtobufError.truncated }
+        return bytes
     }
 
     private static func varint(_ bytes: [UInt8], _ i: inout Int) throws -> UInt64 {

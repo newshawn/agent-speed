@@ -40,8 +40,8 @@ struct WholeFileResult: Sendable {
     let reader: TranscriptReader
     let lines: DecodedLines
     let read: FileTailer.ReadResult
-    /// Each line's tool events (METRICS 6.10).
-    var tools: [[ToolEvent]] = []
+    /// Sparse tool events (non-empty lines only, METRICS 6.10).
+    var tools: [IndexedToolEvents] = []
 }
 
 /// Every transcript file of the enabled roots, the OpenCode database, their parsers, the shared dedupe set and the
@@ -77,8 +77,8 @@ final class TranscriptSession {
     /// Rediscovery re-checks every file whose last observed change is this recent, and the older ones in turns, each
     /// once every `recheckTurns` rounds: FSEvents stays silent while a writer keeps its file open (METRICS 5).
     static let recheckWindowMs: Int64 = 24 * 3_600_000
-    static let recheckTurns = 6
-    static let maxDecodeWorkers = 2
+    static let recheckTurns = 24
+    static let maxDecodeWorkers = 8
     /// A changed Antigravity database is read at most this often; its WAL is written continuously (METRICS 5.4).
     static let databaseReadIntervalNs: UInt64 = 500_000_000
     /// Database connections unused this long are closed, and at most `maxOpenDatabases` stay open (METRICS 5.4).
@@ -155,6 +155,18 @@ final class TranscriptSession {
     /// The remote parent links changed since the engine last took the parents.
     private var remoteParentsChanged = false
 
+    /// Cached root directory stats to skip redundant `realpath()` syscalls when root identity is unchanged.
+    private var rootAvailabilityStats: [FileStat?] = []
+    /// Cached Pi settings stat to skip re-reading/parsing `settings.json` on every rediscover tick.
+    private let piSettingsPath: String
+    private let initialPiRoots: [String]
+    private var cachedPiSettingsStat: FileStat?
+    private var cachedPiRootsChanged = false
+    /// Cached OpenClaw directory stats to skip scanning `~` on every rediscover tick when nothing changed.
+    private let initialCodexRoots: [String]
+    private var openclawWatchStats: [(path: String, stat: FileStat?)] = []
+    private var cachedOpenclawRootsChanged = false
+
     /// Wall-clock milliseconds, for the age rule of completion events (METRICS 6.4); tests pin it.
     private let clock: @Sendable () -> Int64
     /// When set, live whole-file reads are handed here instead of running on the session queue; the owner performs
@@ -191,6 +203,12 @@ final class TranscriptSession {
         qoder = configuration.readsQoder ? QoderSource(roots: configuration.resolvedQoderRoots) : nil
         modeContext = AgentModeContext(roots: roots.filter { $0.enabled && $0.readable }.map { ($0.family, $0.path) },
                                        geminiSettings: configuration.resolvedGeminiSettings)
+        rootAvailabilityStats = Array(repeating: nil, count: roots.count)
+        piSettingsPath = (configuration.piHome ?? .current).agentDirectory.appendingPathComponent("settings.json").path
+        initialPiRoots = roots.filter { $0.family == .pi }.map(\.path)
+        cachedPiSettingsStat = FileStat.stat(piSettingsPath)
+        initialCodexRoots = roots.filter { $0.family == .codex }.map(\.path)
+        openclawWatchStats = Self.captureOpenclawWatchStats(configuration: configuration)
         refreshAvailability()
     }
 
@@ -252,11 +270,20 @@ final class TranscriptSession {
         if zcode?.refreshAvailability() == true { changed = true }
         var resolvedRoots: Set<String> = []
         for index in roots.indices {
-            var available = roots[index].readable && TranscriptDiscovery.isAvailable(root: roots[index].path)
+            let stat = roots[index].readable ? FileStat.stat(roots[index].path) : nil
+            var available = stat?.isDirectory == true && access(roots[index].path, R_OK | X_OK) == 0
             let detected = available || roots[index].detectionPath.map(TranscriptDiscovery.isAvailable(root:)) == true
-            if available, let resolved = realpath(roots[index].path, nil) {
-                roots[index].canonicalPath = String(cString: resolved)
-                free(resolved)
+            if available {
+                let previous = rootAvailabilityStats[index]
+                if previous == nil || previous?.identity != stat?.identity {
+                    if let resolved = realpath(roots[index].path, nil) {
+                        roots[index].canonicalPath = String(cString: resolved)
+                        free(resolved)
+                    }
+                }
+                rootAvailabilityStats[index] = stat
+            } else {
+                rootAvailabilityStats[index] = nil
             }
             // A root that resolves to the folder of an earlier root of its family is that root: read once (METRICS 2.1).
             if available, !resolvedRoots.insert(roots[index].family.rawValue + "/" + roots[index].canonicalPath).inserted {
@@ -272,14 +299,63 @@ final class TranscriptSession {
     /// Pi's automatic roots follow Pi's settings, whose custom session folder may change while the app runs (METRICS
     /// 4.13): true when they no longer match the roots this session reads. The settings file is read, never written.
     var piRootsChanged: Bool {
-        configuration.resolvedRoots(for: .pi) != roots.filter { $0.family == .pi }.map(\.path)
+        let stat = FileStat.stat(piSettingsPath)
+        if stat == cachedPiSettingsStat { return cachedPiRootsChanged }
+        cachedPiSettingsStat = stat
+        cachedPiRootsChanged = configuration.resolvedRoots(for: .pi) != initialPiRoots
+        return cachedPiRootsChanged
     }
 
     /// OpenClaw's state folders and the Codex homes next to its agent databases change while the app runs (a new
     /// profile, a new agent, METRICS 2): true when they no longer match what this session reads.
     var openclawRootsChanged: Bool {
-        if let openclaw, openclaw.roots != configuration.resolvedOpenclawRoots { return true }
-        return configuration.resolvedRoots(for: .codex) != roots.filter { $0.family == .codex }.map(\.path)
+        let unchanged = openclawWatchStats.allSatisfy { FileStat.stat($0.path) == $0.stat }
+        if unchanged { return cachedOpenclawRootsChanged }
+        let changed = (openclaw.map { $0.roots != configuration.resolvedOpenclawRoots } ?? false)
+            || configuration.resolvedRoots(for: .codex) != initialCodexRoots
+        cachedOpenclawRootsChanged = changed
+        openclawWatchStats = Self.captureOpenclawWatchStats(configuration: configuration)
+        return changed
+    }
+
+    /// Snapshots the directory stats whose modification would introduce a new OpenClaw profile, agent, or
+    /// agent-scoped Codex home so steady-state rediscovery avoids listing `~` every 15 s.
+    private static func captureOpenclawWatchStats(configuration: MonitorConfiguration) -> [(path: String, stat: FileStat?)] {
+        let home = configuration.openclawHome ?? .current
+        var paths: [String] = []
+        var seen: Set<String> = []
+        func add(_ path: String) {
+            if seen.insert(path).inserted { paths.append(path) }
+        }
+        let stateOverride = home.environment["OPENCLAW_STATE_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if stateOverride == nil || stateOverride!.isEmpty {
+            let basePath: String
+            if let custom = home.environment["OPENCLAW_HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+                if custom == "~" {
+                    basePath = home.home.path
+                } else if custom.hasPrefix("~/") || custom.hasPrefix("~\\") {
+                    basePath = home.home.appendingPathComponent(String(custom.dropFirst(2)), isDirectory: true).path
+                } else {
+                    basePath = custom
+                }
+            } else {
+                basePath = home.home.path
+            }
+            add(basePath)
+        }
+        for stateRoot in configuration.resolvedOpenclawRoots {
+            add(stateRoot)
+            let agentsDir = (stateRoot as NSString).appendingPathComponent("agents")
+            add(agentsDir)
+            if let names = try? FileManager.default.contentsOfDirectory(atPath: agentsDir) {
+                for name in names where !name.hasPrefix(".") {
+                    let agentFolder = (agentsDir as NSString).appendingPathComponent(name)
+                    add(agentFolder)
+                    add((agentFolder as NSString).appendingPathComponent("agent"))
+                }
+            }
+        }
+        return paths.map { ($0, FileStat.stat($0)) }
     }
 
     /// The family's first detected root, else its first root (Gemini CLI, omp, Antigravity and Pi can have several).
@@ -359,12 +435,13 @@ final class TranscriptSession {
                                reader: item.tracked.reader)
         }
         let totalBytes = max(1, jobs.reduce(Int64(0)) { $0 + $1.size })
-        let decoder = OrderedDecoder(jobs: jobs, maxBytesAhead: Self.backlogBytesAhead)
+        let workers = min(jobs.count, max(1, min(ProcessInfo.processInfo.activeProcessorCount, Self.maxDecodeWorkers)))
+        let decoder = OrderedDecoder(jobs: jobs, maxFilesAhead: max(16, workers * 2), maxBytesAhead: Self.backlogBytesAhead)
         if !jobs.isEmpty {
-            // At the caller's priority, as a concurrent loop on its queue would run.
-            decoder.start(workers: min(jobs.count, max(1, min(ProcessInfo.processInfo.activeProcessorCount,
-                                                                Self.maxDecodeWorkers))),
-                          qos: Thread.current.qualityOfService)
+            let currentQoS = Thread.current.qualityOfService
+            let decodeQoS: QualityOfService = (currentQoS == .utility || currentQoS == .background)
+                ? .userInitiated : currentQoS
+            decoder.start(workers: workers, qos: decodeQoS)
         }
         var consumedBytes: Int64 = 0
         for (file, job) in zip(ordered, jobs) {

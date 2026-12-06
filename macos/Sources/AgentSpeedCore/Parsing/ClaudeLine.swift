@@ -68,12 +68,26 @@ enum ClaudeLineExtractor {
     private static let retrySubtype: [StaticString] = ["api_error"]
 
     static func extract(_ bytes: UnsafeRawBufferPointer) -> LineExtraction<ClaudeLine> {
+        extractImpl(bytes, includeTools: false, hashTools: false).0
+    }
+
+    /// Single-pass extraction of both `ClaudeLine` and its tool events (METRICS 4.1, 6.10).
+    static func extractWithTools(_ bytes: UnsafeRawBufferPointer, hashes: Bool) -> (LineExtraction<ClaudeLine>, [ToolEvent]) {
+        extractImpl(bytes, includeTools: true, hashTools: hashes)
+    }
+
+    private static func extractImpl(
+        _ bytes: UnsafeRawBufferPointer,
+        includeTools: Bool,
+        hashTools: Bool
+    ) -> (LineExtraction<ClaudeLine>, [ToolEvent]) {
         var scanner = JSONScanner(bytes)
-        if scanner.isBlank { return .blank }
+        if scanner.isBlank { return (.blank, []) }
         do {
             var line = ClaudeLine()
             var isMeta = false
             var hasPromptContent = false
+            var toolBlocks: [ToolEvent] = []
             // `.some(nil)`: a string too long to keep, which still wins over `effort` and gives no fact.
             var perTurnEffort: String??
             var effort: String??
@@ -119,7 +133,9 @@ enum ClaudeLineExtractor {
                 } else if scanner.key(key, is: "uuid") {
                     line.uuid = try scanner.readNonEmptyString()
                 } else if scanner.key(key, is: "message") {
-                    hasPromptContent = try scanMessage(&scanner, into: &line)
+                    (hasPromptContent, toolBlocks) = try scanMessage(
+                        &scanner, into: &line, includeTools: includeTools, hashTools: hashTools
+                    )
                 } else {
                     try scanner.skipValue()
                 }
@@ -145,16 +161,32 @@ enum ClaudeLineExtractor {
             if line.type == .assistant, let raw = perTurnEffort ?? effort {
                 line.effort = ExecutionModeAdapters.effort(raw, evidence: .recorded, scope: .request)
             }
-            return .line(line)
+            let tools: [ToolEvent]
+            if includeTools, !toolBlocks.isEmpty {
+                switch line.type {
+                case .assistant: tools = toolBlocks.filter(\.isCall)
+                case .user: tools = toolBlocks.filter { !$0.isCall }
+                default: tools = []
+                }
+            } else {
+                tools = []
+            }
+            return (.line(line), tools)
         } catch {
-            return .malformed
+            return (.malformed, [])
         }
     }
 
-    /// Returns whether `content` is a string or has a `text` block.
-    private static func scanMessage(_ scanner: inout JSONScanner, into line: inout ClaudeLine) throws(JSONScanError) -> Bool {
-        guard try scanner.beginObjectIfPresent() else { return false }
+    /// Returns whether `content` is a string or has a `text` block, and any tool blocks when `includeTools` is set.
+    private static func scanMessage(
+        _ scanner: inout JSONScanner,
+        into line: inout ClaudeLine,
+        includeTools: Bool,
+        hashTools: Bool
+    ) throws(JSONScanError) -> (hasText: Bool, tools: [ToolEvent]) {
+        guard try scanner.beginObjectIfPresent() else { return (false, []) }
         var hasText = false
+        var toolBlocks: [ToolEvent] = []
         while let key = try scanner.nextMember() {
             if scanner.key(key, is: "id") {
                 line.messageId = try scanner.readNonEmptyString()
@@ -173,12 +205,14 @@ enum ClaudeLineExtractor {
             } else if scanner.key(key, is: "usage") {
                 (line.usage, line.inputTokens, line.fast, line.modes) = try scanUsage(&scanner)
             } else if scanner.key(key, is: "content") {
-                (line.isInterrupt, line.hasToolUse, hasText) = try scanContent(&scanner)
+                (line.isInterrupt, line.hasToolUse, hasText, toolBlocks) = try scanContent(
+                    &scanner, includeTools: includeTools, hashTools: hashTools
+                )
             } else {
                 try scanner.skipValue()
             }
         }
-        return hasText
+        return (hasText, toolBlocks)
     }
 
     private static func scanAttachment(_ scanner: inout JSONScanner) throws(JSONScanError) -> ClaudeAttachment? {
@@ -257,35 +291,63 @@ enum ClaudeLineExtractor {
     }
 
     /// Whether string content or any top-level `text` block starts with the interrupt marker, whether any
-    /// top-level block is a `tool_use`, and whether the content is a string or has a `text` block.
-    private static func scanContent(_ scanner: inout JSONScanner) throws(JSONScanError) -> (interrupt: Bool, toolUse: Bool, text: Bool) {
+    /// top-level block is a `tool_use`, whether the content is a string or has a `text` block, and any tool blocks.
+    private static func scanContent(
+        _ scanner: inout JSONScanner,
+        includeTools: Bool,
+        hashTools: Bool
+    ) throws(JSONScanError) -> (interrupt: Bool, toolUse: Bool, text: Bool, tools: [ToolEvent]) {
         if scanner.nextIsString {
-            return (try scanner.readStringHasPrefix(interruptPrefix) ?? false, false, true)
+            return (try scanner.readStringHasPrefix(interruptPrefix) ?? false, false, true, [])
         }
         guard try scanner.beginArrayIfPresent() else {
             try scanner.skipValue()
-            return (false, false, false)
+            return (false, false, false, [])
         }
         var interrupted = false
         var toolUse = false
         var text = false
+        var tools: [ToolEvent] = []
         while try scanner.nextElement() {
             guard try scanner.beginObjectIfPresent() else { continue }
             var blockType: Int?
             var hasPrefix = false
+            var id: String?
+            var name: String?
+            var digest = ToolDigest.empty
+            var resultId: String?
+            var isError = false
             while let key = try scanner.nextMember() {
                 if scanner.key(key, is: "type") {
-                    blockType = try scanner.readStringMatch(["text", "tool_use"])
+                    blockType = try scanner.readStringMatch(["text", "tool_use", "tool_result"])
                 } else if scanner.key(key, is: "text") {
                     hasPrefix = try scanner.readStringHasPrefix(interruptPrefix) ?? false
+                } else if includeTools, scanner.key(key, is: "id") {
+                    id = try scanner.readString()
+                } else if includeTools, scanner.key(key, is: "name") {
+                    name = try scanner.readString()
+                } else if includeTools, hashTools, scanner.key(key, is: "input") {
+                    digest = try scanner.readToolDigest()
+                } else if includeTools, scanner.key(key, is: "tool_use_id") {
+                    resultId = try scanner.readString()
+                } else if includeTools, scanner.key(key, is: "is_error") {
+                    isError = try scanner.readBool() == true
                 } else {
                     try scanner.skipValue()
                 }
             }
             if blockType == 0 { text = true }
             if blockType == 0 && hasPrefix { interrupted = true }
-            if blockType == 1 { toolUse = true }
+            if blockType == 1 {
+                toolUse = true
+                if includeTools, let id, let name {
+                    tools.append(.call(id: id, ToolCall(tool: name, digest: digest)))
+                }
+            }
+            if blockType == 2, includeTools, let resultId {
+                tools.append(.result(id: resultId, failed: isError))
+            }
         }
-        return (interrupted, toolUse, text)
+        return (interrupted, toolUse, text, tools)
     }
 }

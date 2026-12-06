@@ -21,8 +21,8 @@ final class OrderedDecoder: @unchecked Sendable {
     struct Output: Sendable {
         var lines: DecodedLines
         var read: FileTailer.ReadResult
-        /// Each line's tool events, read without hashing (METRICS 6.10); empty for a family without tool calls.
-        var tools: [[ToolEvent]] = []
+        /// Sparse tool events (non-empty lines only), read without hashing (METRICS 6.10).
+        var tools: [IndexedToolEvents] = []
         /// The reader after the read.
         var reader: TranscriptReader
     }
@@ -30,23 +30,28 @@ final class OrderedDecoder: @unchecked Sendable {
     private let jobs: [Job]
     private let maxFilesAhead: Int
     private let maxBytesAhead: Int64
+    private let historyMode: Bool
     private let condition = NSCondition()
     private var nextToClaim = 0
     private var nextToConsume = 0
+    private var inFlight = 0
     private var bytesAhead: Int64 = 0
     private var results: [Int: Output] = [:]
     private var cancelled = false
+    private var workerCount = 1
     private var runningWorkers = 0
 
-    init(jobs: [Job], maxFilesAhead: Int = 16, maxBytesAhead: Int64 = 8 << 20) {
+    init(jobs: [Job], maxFilesAhead: Int = 16, maxBytesAhead: Int64 = 8 << 20, historyMode: Bool = false) {
         self.jobs = jobs
         self.maxFilesAhead = max(1, maxFilesAhead)
         self.maxBytesAhead = max(1, maxBytesAhead)
+        self.historyMode = historyMode
     }
 
     func start(workers: Int, qos: QualityOfService = .utility) {
         let count = max(1, min(workers, jobs.count))
         condition.lock()
+        workerCount = count
         runningWorkers = count
         condition.unlock()
         for index in 0..<count {
@@ -98,8 +103,11 @@ final class OrderedDecoder: @unchecked Sendable {
         while let index = claim() {
             let job = jobs[index]
             var reader = job.reader ?? TranscriptReader(path: job.path, start: .beginning)
-            let output = TranscriptDecoder.decode(job.family, reader: &reader, tools: true)
+            let output = TranscriptDecoder.decode(
+                job.family, reader: &reader, tools: true, historyMode: historyMode, path: job.path
+            )
             condition.lock()
+            inFlight -= 1
             if !cancelled {
                 results[index] = Output(lines: output.lines, read: output.read, tools: output.tools, reader: reader)
             }
@@ -111,13 +119,20 @@ final class OrderedDecoder: @unchecked Sendable {
     private func claim() -> Int? {
         condition.lock()
         defer { condition.unlock() }
+        let effectiveFilesAhead = historyMode ? max(maxFilesAhead, workerCount * 8) : max(maxFilesAhead, workerCount * 4)
         while !cancelled, nextToClaim < jobs.count {
             let ahead = nextToClaim - nextToConsume
             let size = jobs[nextToClaim].weight
-            // The consumer's next file is always admitted, however large.
-            if ahead == 0 || (ahead < maxFilesAhead && bytesAhead + size <= maxBytesAhead) {
+            // Avoid head-of-line blocking when one large file sits at `nextToConsume`:
+            // always admit while `inFlight < workerCount` up to `effectiveFilesAhead` so a single slow `.jsonl.zst`
+            // never idles other workers, while capping queued files ahead to bound memory.
+            let admit = ahead == 0
+                || (inFlight < workerCount && ahead < effectiveFilesAhead)
+                || (ahead < maxFilesAhead && bytesAhead + size <= maxBytesAhead)
+            if admit {
                 let index = nextToClaim
                 nextToClaim += 1
+                inFlight += 1
                 bytesAhead += size
                 return index
             }

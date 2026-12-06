@@ -28,7 +28,7 @@ final class HistoryAnalyzer {
     static let hermesFamily = "hermes"
     static let devinFamily = "devin"
     static let qoderFamily = "qoder"
-    static let maxWorkers = 4
+    static let maxWorkers = 8
 
     struct Options: Sendable {
         var timeZone: TimeZone
@@ -76,8 +76,8 @@ final class HistoryAnalyzer {
         }
     }
 
-    /// Half the cores, at most four: the first analysis stays short without crowding the machine.
-    static var defaultWorkers: Int { 2 }
+    /// Scales across available cores (capped at `maxWorkers`) so history analysis saturates multi-core Apple Silicon.
+    static var defaultWorkers: Int { max(1, min(ProcessInfo.processInfo.activeProcessorCount, maxWorkers)) }
 
     let database: HistoryDatabase
     /// Shared with the live engine in the app, so today is priced alike (METRICS 9.6).
@@ -573,8 +573,8 @@ final class HistoryAnalyzer {
 
         if !plan.files.isEmpty {
             let jobs = plan.files.map { OrderedDecoder.Job(path: $0.path, family: $0.family, size: $0.stat.size) }
-            let decoder = OrderedDecoder(jobs: jobs)
-            decoder.start(workers: options.workers)
+            let decoder = OrderedDecoder(jobs: jobs, maxFilesAhead: max(16, options.workers * 2), historyMode: true)
+            decoder.start(workers: options.workers, qos: .userInitiated)
             defer {
                 decoder.cancel()
                 decoder.waitForWorkers()

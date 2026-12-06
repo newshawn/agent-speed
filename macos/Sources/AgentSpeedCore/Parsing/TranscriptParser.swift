@@ -130,6 +130,13 @@ enum DecodedLine: Sendable {
     case droid(DroidLineRead)
 }
 
+/// Sparse tool events attached to a single decoded line index, avoiding empty `[ToolEvent]` allocations for lines
+/// without tool calls or results.
+struct IndexedToolEvents: Equatable, Sendable {
+    var lineIndex: Int
+    var events: [ToolEvent]
+}
+
 /// Lines decoded ahead of time (off the state-machine thread) so seeding can extract in parallel. An Antigravity read
 /// is one batch of database rows.
 enum DecodedLines: Sendable {
@@ -339,22 +346,40 @@ struct TranscriptParser: Sendable {
         emit: (ResponseUpsert) -> Void,
         onToolResult: (ToolCompletion) -> Void = { _ in }
     ) {
-        guard let line = decode(bytes, offset: offset) else { return }
-        let tools = ToolEventExtractor.reads(family) ? ToolEventExtractor.events(family, bytes) : []
-        consume(line, tools: tools, deduper: &deduper, emit: emit)
+        switch family {
+        case .codex:
+            let (extraction, tools) = CodexLineExtractor.extractWithTools(bytes, hashes: true)
+            consume(.codex(extraction), tools: tools, deduper: &deduper, emit: emit)
+        case .claude:
+            let (extraction, tools) = ClaudeLineExtractor.extractWithTools(bytes, hashes: true)
+            consume(.claude(extraction), tools: tools, deduper: &deduper, emit: emit)
+        default:
+            guard let line = decode(bytes, offset: offset) else { return }
+            let tools = ToolEventExtractor.reads(family) ? ToolEventExtractor.events(family, bytes) : []
+            consume(line, tools: tools, deduper: &deduper, emit: emit)
+        }
         drainToolCompletions(onToolResult)
     }
 
-    /// Decoded lines with the tool events the decoding thread read for them (`tools[i]` belongs to line `i`; empty
-    /// when the family has none). Completions follow each line's responses, in order.
+    /// Decoded lines with the sparse tool events the decoding thread read for them (`tools` is sorted by ascending
+    /// `lineIndex`; empty when the family has none). Completions follow each line's responses, in order.
     mutating func consume(
         _ lines: DecodedLines,
-        tools: [[ToolEvent]] = [],
+        tools: [IndexedToolEvents] = [],
         deduper: inout Deduper,
         emit: (ResponseUpsert) -> Void,
         onToolResult: (ToolCompletion) -> Void = { _ in }
     ) {
-        func toolsOf(_ index: Int) -> [ToolEvent] { index < tools.count ? tools[index] : [] }
+        var toolCursor = 0
+        @inline(__always)
+        func toolsOf(_ index: Int) -> [ToolEvent] {
+            if toolCursor < tools.count, tools[toolCursor].lineIndex == index {
+                let events = tools[toolCursor].events
+                toolCursor += 1
+                return events
+            }
+            return []
+        }
         switch (lines, machine) {
         case (.codex(let extractions), .codex(var p)):
             machine = ._moving
@@ -529,14 +554,14 @@ struct TranscriptParser: Sendable {
 }
 
 /// Reads a whole transcript (from the reader's position) and decodes its lines, off the state-machine thread. With
-/// `tools` it also reads each line's tool events without hashing their inputs (METRICS 6.10): `tools[i]` belongs to
-/// line `i`.
+/// `tools` it also reads each line's tool events without hashing their inputs (METRICS 6.10) into a sparse list keyed
+/// by line index.
 enum TranscriptDecoder {
     struct Output: Sendable {
         var lines: DecodedLines
         var read: FileTailer.ReadResult
-        /// Empty without `tools` or for a family without tool calls.
-        var tools: [[ToolEvent]] = []
+        /// Sparse tool events (non-empty lines only), sorted by ascending `lineIndex`.
+        var tools: [IndexedToolEvents] = []
     }
 
     static func decode(_ family: TranscriptFamily, reader: inout TranscriptReader) -> (lines: DecodedLines, read: FileTailer.ReadResult) {
@@ -544,13 +569,21 @@ enum TranscriptDecoder {
         return (output.lines, output.read)
     }
 
-    static func decode(_ family: TranscriptFamily, reader: inout TranscriptReader, tools: Bool) -> Output {
+    static func decode(
+        _ family: TranscriptFamily,
+        reader: inout TranscriptReader,
+        tools: Bool,
+        historyMode: Bool = false,
+        path: String? = nil
+    ) -> Output {
         let readsTools = tools && ToolEventExtractor.reads(family)
         switch family {
         case .codex:
-            return extract(CodexLineExtractor.extract, reader: &reader, family: family, tools: readsTools, wrap: DecodedLines.codex)
-        case .claude, .qoderCli:
-            return extract(ClaudeLineExtractor.extract, reader: &reader, family: family, tools: readsTools, wrap: DecodedLines.claude)
+            return extractCodex(reader: &reader, tools: readsTools, historyMode: historyMode)
+        case .claude:
+            return extractClaude(reader: &reader, tools: readsTools, historyMode: historyMode, isQoder: false)
+        case .qoderCli:
+            return extractClaude(reader: &reader, tools: false, historyMode: historyMode, isQoder: true)
         case .dsh:
             return extract(DshLineExtractor.extract, reader: &reader, family: family, tools: false, wrap: DecodedLines.dsh)
         case .gemini:
@@ -559,6 +592,10 @@ enum TranscriptDecoder {
         case .omp:
             return extract(OmpLineExtractor.extract, reader: &reader, family: family, tools: readsTools, wrap: DecodedLines.omp)
         case .antigravity:
+            if historyMode, let path {
+                let (batch, read) = AntigravityDatabase.readHistory(path: path)
+                return Output(lines: .antigravity(batch), read: read)
+            }
             let (batch, read) = reader.readDatabase()
             return Output(lines: .antigravity(batch), read: read)
         case .workbuddy, .workbuddyAi, .codebuddyCode:
@@ -571,20 +608,83 @@ enum TranscriptDecoder {
             return extract(PiLineExtractor.extract, reader: &reader, family: family, tools: readsTools, wrap: DecodedLines.pi)
         case .droid:
             var lines: [DroidLineRead] = []
-            var toolLines: [[ToolEvent]] = []
+            var toolLines: [IndexedToolEvents] = []
             let read = reader.read(onLineAt: { bytes, offset in
                 let extraction = DroidLineExtractor.extract(bytes)
                 if case .blank = extraction { return }
+                let lineIndex = lines.count
                 lines.append(DroidLineRead(extraction: extraction, offset: offset, length: bytes.count))
-                guard readsTools else { return }
-                if case .line = extraction {
-                    toolLines.append(ToolEventExtractor.events(.droid, bytes, hashes: false))
-                } else {
-                    toolLines.append([])
-                }
+                guard readsTools, case .line = extraction else { return }
+                let events = ToolEventExtractor.events(.droid, bytes, hashes: false)
+                if !events.isEmpty { toolLines.append(IndexedToolEvents(lineIndex: lineIndex, events: events)) }
             })
             return Output(lines: .droid(lines, start: read.startOffset), read: read, tools: toolLines)
         }
+    }
+
+    /// Single-pass Codex extraction (no second JSON scan for tool events, sparse tool array, and worker-side `.other`
+    /// pre-filtering in history mode).
+    private static func extractCodex(reader: inout TranscriptReader, tools: Bool, historyMode: Bool) -> Output {
+        var lines: [LineExtraction<CodexLine>] = []
+        var toolLines: [IndexedToolEvents] = []
+        let read = reader.read(onMalformed: {
+            if !historyMode { lines.append(.malformed) }
+        }) { bytes in
+            let extraction: LineExtraction<CodexLine>
+            let events: [ToolEvent]
+            if tools {
+                (extraction, events) = CodexLineExtractor.extractWithTools(bytes, hashes: false)
+            } else {
+                extraction = CodexLineExtractor.extract(bytes)
+                events = []
+            }
+            if case .blank = extraction { return }
+            if historyMode {
+                guard case .line(let line) = extraction, line.timestampMs != nil else { return }
+                if line.kind == .other, line.modeUpdate == .none, line.rateLimits == nil, events.isEmpty { return }
+            }
+            let lineIndex = lines.count
+            lines.append(extraction)
+            if !events.isEmpty { toolLines.append(IndexedToolEvents(lineIndex: lineIndex, events: events)) }
+        }
+        return Output(lines: .codex(lines), read: read, tools: toolLines)
+    }
+
+    /// Single-pass Claude / Qoder CLI extraction (no second JSON scan for tool events, sparse tool array, and
+    /// worker-side `.other` pre-filtering in history mode).
+    private static func extractClaude(
+        reader: inout TranscriptReader,
+        tools: Bool,
+        historyMode: Bool,
+        isQoder: Bool
+    ) -> Output {
+        var lines: [LineExtraction<ClaudeLine>] = []
+        var toolLines: [IndexedToolEvents] = []
+        let read = reader.read(onMalformed: {
+            if !historyMode { lines.append(.malformed) }
+        }) { bytes in
+            let extraction: LineExtraction<ClaudeLine>
+            let events: [ToolEvent]
+            if tools {
+                (extraction, events) = ClaudeLineExtractor.extractWithTools(bytes, hashes: false)
+            } else {
+                extraction = ClaudeLineExtractor.extract(bytes)
+                events = []
+            }
+            if case .blank = extraction { return }
+            if historyMode {
+                guard case .line(let line) = extraction, line.timestampMs != nil else { return }
+                if isQoder {
+                    if line.type == .other || line.type == .apiRequest || line.type == .attachment { return }
+                } else if line.type == .other, line.entrypointSource == nil, line.attachment == nil, events.isEmpty {
+                    return
+                }
+            }
+            let lineIndex = lines.count
+            lines.append(extraction)
+            if !events.isEmpty { toolLines.append(IndexedToolEvents(lineIndex: lineIndex, events: events)) }
+        }
+        return Output(lines: .claude(lines), read: read, tools: toolLines)
     }
 
     private static func extract<Line: Sendable>(
@@ -595,20 +695,17 @@ enum TranscriptDecoder {
         wrap: ([LineExtraction<Line>]) -> DecodedLines
     ) -> Output {
         var lines: [LineExtraction<Line>] = []
-        var toolLines: [[ToolEvent]] = []
+        var toolLines: [IndexedToolEvents] = []
         let read = reader.read(onMalformed: {
             lines.append(.malformed)
-            if tools { toolLines.append([]) }
         }) { bytes in
             let extraction = extractor(bytes)
             if case .blank = extraction { return }
+            let lineIndex = lines.count
             lines.append(extraction)
-            guard tools else { return }
-            if case .line = extraction {
-                toolLines.append(ToolEventExtractor.events(family, bytes, hashes: false))
-            } else {
-                toolLines.append([])
-            }
+            guard tools, case .line = extraction else { return }
+            let events = ToolEventExtractor.events(family, bytes, hashes: false)
+            if !events.isEmpty { toolLines.append(IndexedToolEvents(lineIndex: lineIndex, events: events)) }
         }
         return Output(lines: wrap(lines), read: read, tools: toolLines)
     }

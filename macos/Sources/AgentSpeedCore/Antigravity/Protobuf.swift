@@ -64,9 +64,17 @@ struct ProtobufReader {
     }
 
     /// Decodes the varint at `position` (at most 10 bytes; bits above 64 are dropped) and moves past it.
+    @inline(__always)
     static func varint(_ bytes: UnsafeRawBufferPointer, at position: inout Int) throws(ProtobufError) -> UInt64 {
-        var result: UInt64 = 0
-        for group in 0..<10 {
+        guard position < bytes.count else { throw .truncated }
+        let first = bytes[position]
+        if first < 0x80 {
+            position += 1
+            return UInt64(first)
+        }
+        var result = UInt64(first & 0x7F)
+        position += 1
+        for group in 1..<10 {
             guard position < bytes.count else { throw .truncated }
             let byte = bytes[position]
             position += 1

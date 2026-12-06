@@ -120,6 +120,11 @@ enum CodexLineExtractor {
         var infoPresent = false
         var info: CodexLegacyInfo?
         var rateLimits: CodexRateLimits?
+        var toolCallId: String?
+        var toolName: String?
+        var toolArguments = ToolDigest.empty
+        var toolInput = ToolDigest.empty
+        var toolExitCode: Int64?
     }
 
     /// Outer nil: the field is absent; `.some(nil)`: present without a usable string, which clears the setting.
@@ -129,8 +134,21 @@ enum CodexLineExtractor {
     }
 
     static func extract(_ bytes: UnsafeRawBufferPointer) -> LineExtraction<CodexLine> {
+        extractImpl(bytes, includeTools: false, hashTools: false).0
+    }
+
+    /// Single-pass extraction of both `CodexLine` and its tool events (METRICS 4.2, 6.10).
+    static func extractWithTools(_ bytes: UnsafeRawBufferPointer, hashes: Bool) -> (LineExtraction<CodexLine>, [ToolEvent]) {
+        extractImpl(bytes, includeTools: true, hashTools: hashes)
+    }
+
+    private static func extractImpl(
+        _ bytes: UnsafeRawBufferPointer,
+        includeTools: Bool,
+        hashTools: Bool
+    ) -> (LineExtraction<CodexLine>, [ToolEvent]) {
         var scanner = JSONScanner(bytes)
-        if scanner.isBlank { return .blank }
+        if scanner.isBlank { return (.blank, []) }
         do {
             var timestamp: Int64?
             var ordinal: Int64?
@@ -145,7 +163,7 @@ enum CodexLineExtractor {
                 } else if scanner.key(key, is: "type") {
                     envelope = try scanner.readStringMatch(envelopeTypes)
                 } else if scanner.key(key, is: "payload") {
-                    payload = try scanPayload(&scanner)
+                    payload = try scanPayload(&scanner, includeTools: includeTools, hashTools: hashTools)
                 } else {
                     try scanner.skipValue()
                 }
@@ -154,9 +172,28 @@ enum CodexLineExtractor {
             var line = CodexLine(timestampMs: timestamp, ordinal: ordinal, kind: classify(envelope: envelope, payload: payload))
             line.modeUpdate = modeUpdate(envelope: envelope, payload: payload)
             if envelope == 3, payload?.type == "token_count" { line.rateLimits = payload?.rateLimits }
-            return .line(line)
+            var tools: [ToolEvent] = []
+            if includeTools, envelope == 4, let payload, let type = payload.type {
+                switch type {
+                case "function_call":
+                    if let id = payload.toolCallId, let name = payload.toolName {
+                        tools = [.call(id: id, ToolCall(tool: name, digest: payload.toolArguments))]
+                    }
+                case "custom_tool_call":
+                    if let id = payload.toolCallId, let name = payload.toolName {
+                        tools = [.call(id: id, ToolCall(tool: name, digest: payload.toolInput))]
+                    }
+                case "function_call_output", "custom_tool_call_output":
+                    if let id = payload.toolCallId {
+                        tools = [.result(id: id, failed: payload.toolExitCode.map { $0 != 0 })]
+                    }
+                default:
+                    break
+                }
+            }
+            return (.line(line), tools)
         } catch {
-            return .malformed
+            return (.malformed, [])
         }
     }
 
@@ -240,7 +277,11 @@ enum CodexLineExtractor {
         }
     }
 
-    private static func scanPayload(_ scanner: inout JSONScanner) throws(JSONScanError) -> Payload? {
+    private static func scanPayload(
+        _ scanner: inout JSONScanner,
+        includeTools: Bool,
+        hashTools: Bool
+    ) throws(JSONScanError) -> Payload? {
         guard try scanner.beginObjectIfPresent() else { return nil }
         var payload = Payload()
         while let key = try scanner.nextMember() {
@@ -286,6 +327,16 @@ enum CodexLineExtractor {
                 payload.info = try scanInfo(&scanner)
             } else if scanner.key(key, is: "rate_limits") {
                 payload.rateLimits = try CodexRateLimits.scan(&scanner)
+            } else if includeTools, scanner.key(key, is: "call_id") {
+                payload.toolCallId = try scanner.readString()
+            } else if includeTools, scanner.key(key, is: "name") {
+                payload.toolName = try scanner.readString()
+            } else if includeTools, hashTools, scanner.key(key, is: "arguments") {
+                payload.toolArguments = try scanner.readToolDigest()
+            } else if includeTools, hashTools, scanner.key(key, is: "input") {
+                payload.toolInput = try scanner.readToolDigest()
+            } else if includeTools, scanner.key(key, is: "output") {
+                payload.toolExitCode = try CodexExitCode.read(&scanner)
             } else {
                 try scanner.skipValue()
             }
