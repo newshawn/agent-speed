@@ -74,6 +74,8 @@ final class TranscriptSession {
 
     static let startupLookbackMs: Int64 = 15 * 60_000
     static let hotWindowMs: Int64 = 120_000
+    /// Cross-day tracked files idle beyond this threshold are demoted back to lightweight `ColdFile` entries.
+    static let coldDemoteIdleMs: Int64 = 30 * 60_000
     /// Rediscovery re-checks every file whose last observed change is this recent, and the older ones in turns, each
     /// once every `recheckTurns` rounds: FSEvents stays silent while a writer keeps its file open (METRICS 5).
     static let recheckWindowMs: Int64 = 24 * 3_600_000
@@ -745,6 +747,7 @@ final class TranscriptSession {
             changed = apply(qoder.rediscover(todayStartMs: todayStartMs, deduper: &deduper), source: .qoder, live: true)
                 || changed
         }
+        demoteIdleTrackedFiles(nowMs: clock(), todayStartMs: todayStartMs)
         return refreshModeContext() || changed
     }
 
@@ -1238,17 +1241,93 @@ final class TranscriptSession {
 
     // MARK: - Tracking
 
+    var trackedFileCount: Int { files.count }
+    var coldFileCount: Int { coldFiles.count }
+    func isTrackedFile(_ path: String) -> Bool { files[path] != nil }
+    func isColdFile(_ path: String) -> Bool { coldFiles[path] != nil }
+
     private func promoteColdFile(_ path: String, stat: FileStat) -> TrackedFile {
         let cold = coldFiles.removeValue(forKey: path)!
         let start: FileTailer.Start
-        if cold.family.isDatabase {
+        if cold.family.isDatabase || TranscriptReader.isDocument(path) || TranscriptReader.isCompressedStream(path) {
             start = .beginning
-        } else if stat.size >= cold.stat.size {
+        } else if stat.identity == cold.stat.identity && stat.size >= cold.stat.size {
             start = .end(cold.stat.size)
         } else {
             start = .beginning
         }
-        return track(DiscoveredFile(path: path, stat: stat), family: cold.family, root: cold.root, start: start)
+        return track(DiscoveredFile(path: path, stat: stat), family: cold.family, root: cold.root, start: start, fileID: cold.turnID)
+    }
+
+    private func demoteToColdFile(_ file: TrackedFile) {
+        let path = file.path
+        files.removeValue(forKey: path)
+        hotFilePaths.remove(path)
+        todayFilePaths.remove(path)
+        dirtyDatabasePaths.remove(path)
+        openDatabasePaths.remove(path)
+        unsupportedDatabasePaths.remove(path)
+        unreadablePaths.remove(path)
+        if let prev = malformedLinesByPath.removeValue(forKey: path) {
+            trackedMalformedLines -= prev
+        }
+        removedMalformedLines += file.state.malformedLines
+        removeAgent(path)
+        coldFiles[path] = ColdFile(family: file.family, root: file.root, stat: file.lastStat, turnID: file.fileID)
+    }
+
+    /// Demotes cross-day idle `TrackedFile` instances back to lightweight `ColdFile` entries so long-running sessions
+    /// release parser and reader state after midnight without affecting today's active sessions, `sessionCounts`, or `deduper`.
+    @discardableResult
+    func demoteIdleTrackedFiles(nowMs: Int64, todayStartMs: Int64) -> Int {
+        guard !files.isEmpty else { return 0 }
+        var candidates: [TrackedFile] = []
+        for file in files.values {
+            guard file.family != .droid,
+                  !file.wholeReadInFlight,
+                  !file.isDirty,
+                  !file.reader.hasOpenConnection,
+                  let lastLineMs = file.state.lastLineMs,
+                  lastLineMs < todayStartMs else { continue }
+            let lastActivityMs = max(file.lastStat.modifiedMs, lastLineMs)
+            guard nowMs - lastActivityMs >= Self.coldDemoteIdleMs else { continue }
+            candidates.append(file)
+        }
+        guard !candidates.isEmpty else { return 0 }
+
+        // Keep any cross-day ancestor that still has a tracked descendant (e.g. a sub-agent active today).
+        let candidatePaths = Set(candidates.map(\.path))
+        var protectedParents: Set<String> = []
+        if candidatePaths.count < files.count {
+            let links: [String: String]
+            if parentLinksAreStale {
+                let direct = opencodeLinks.merging(zcodeLinks) { first, _ in first }.merging(openclawLinks) { first, _ in first }
+                    .merging(qoderLinks) { first, _ in first }
+                links = AgentParents.resolve(Array(parentMembers.values), direct: direct)
+            } else {
+                links = parentLinks
+            }
+            for path in files.keys where !candidatePaths.contains(path) {
+                var current = links[path]
+                var visited: Set<String> = [path]
+                while let parentId = current, visited.insert(parentId).inserted {
+                    if candidatePaths.contains(parentId) {
+                        protectedParents.insert(parentId)
+                    }
+                    current = links[parentId]
+                }
+            }
+        }
+
+        var demoted = 0
+        for file in candidates where !protectedParents.contains(file.path) {
+            demoteToColdFile(file)
+            demoted += 1
+        }
+        if demoted > 0 {
+            malloc_zone_pressure_relief(nil, 0)
+        }
+        return demoted
     }
 
     private func updateFileIndexes(for file: TrackedFile) {
@@ -1287,12 +1366,24 @@ final class TranscriptSession {
         }
     }
 
-    private func track(_ file: DiscoveredFile, family: TranscriptFamily, root: String, start: FileTailer.Start) -> TrackedFile {
+    private func track(
+        _ file: DiscoveredFile,
+        family: TranscriptFamily,
+        root: String,
+        start: FileTailer.Start,
+        fileID existingFileID: FileID? = nil
+    ) -> TrackedFile {
+        let assignedID: FileID
+        if let existingFileID {
+            assignedID = existingFileID
+        } else {
+            assignedID = nextFileID
+            nextFileID &+= 1
+        }
         let tracked = TrackedFile(
-            path: file.path, family: family, root: root, fileID: nextFileID, stat: file.stat, start: start,
+            path: file.path, family: family, root: root, fileID: assignedID, stat: file.stat, start: start,
             maxLineBytes: limits.maxLineBytes
         )
-        nextFileID &+= 1
         if spendSink != nil, family == .codex { tracked.collectsQuotaLines = true }
         files[file.path] = tracked
         if clock() - file.stat.modifiedMs <= Self.hotWindowMs {
