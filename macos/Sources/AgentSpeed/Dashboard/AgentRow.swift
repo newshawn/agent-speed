@@ -124,6 +124,11 @@ struct AgentRow: View {
         .frame(height: DashboardLayout.rowHeight)
         .padding(.leading, CGFloat(depth) * DashboardLayout.subagentIndent)
         .contentShape(Rectangle())
+        .onTapGesture {
+            if agent.source == .antigravity && agent.isLocal {
+                model.commands?.showInspector(agentId: agent.id)
+            }
+        }
         .background(ScreenAnchor(box: anchor))
         .accessibilityElement(children: .ignore)
         // 性能 follows the live value; the label ends with the capsule's effort and speed lines (DESIGN 4).
@@ -185,7 +190,7 @@ struct AgentRow: View {
             }
         }
         if let ttft = agent.latestTtftMs {
-            lines.append("TTFT: \(BoardTelemetryContent.formatLatency(ttft))")
+            lines.append("TTFT: \(TelemetryFormat.latency(ttft))")
         }
         return lines
     }

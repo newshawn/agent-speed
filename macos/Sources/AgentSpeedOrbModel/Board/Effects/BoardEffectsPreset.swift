@@ -119,7 +119,7 @@ public struct BoardEffectsPreset: Equatable, Sendable {
 
     public static func of(_ style: BoardStyle) -> BoardEffectsPreset {
         switch style {
-        case .glass, .telemetry:
+        case .glass:
             BoardEffectsPreset(style: style, cornerRadius: style.cornerRadius, comets: [1, 1, 2, 3, 4], ringWidth: 1.6,
                                warp: false, bloomBlur: 70, bloomSpread: 6,
                                overtakeBurst: BoardBurst(count: 14, speed: 120, life: 0.7, colors: BoardFXPalette(.fxWhite),

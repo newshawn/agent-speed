@@ -78,7 +78,7 @@ final class BoardHostView: NSView {
         layer?.cornerRadius = corner
         glass.frame = bounds
         glass.layer?.cornerRadius = corner
-        glass.isHidden = style != .glass && style != .telemetry
+        glass.isHidden = style != .glass
         glass.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         slab.frame = bounds
         slab.layer?.cornerRadius = corner
@@ -94,8 +94,6 @@ final class BoardHostView: NSView {
         switch (style, dark) {
         case (.glass, true): RGBColor(red: 20 / 255, green: 22 / 255, blue: 33 / 255, alpha: 0.58)
         case (.glass, false): RGBColor(red: 252 / 255, green: 252 / 255, blue: 1, alpha: 0.62)
-        case (.telemetry, true): RGBColor(red: 16 / 255, green: 20 / 255, blue: 30 / 255, alpha: 0.68)
-        case (.telemetry, false): RGBColor(red: 250 / 255, green: 251 / 255, blue: 254 / 255, alpha: 0.72)
         case (.timing, true): RGBColor(hex: 0x0C0E14)
         case (.timing, false): RGBColor(hex: 0xFBFBFD)
         case (.neon, true): RGBColor(hex: 0x05060C)

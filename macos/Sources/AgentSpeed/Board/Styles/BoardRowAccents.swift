@@ -79,7 +79,7 @@ enum BoardRowDecals {
         let right: CGFloat
         let height: CGFloat
         switch style {
-        case .glass, .telemetry:
+        case .glass:
             font = BoardFont(size: 10, weight: .semibold, tabular: true)
             ink = palette.dark ? BoardPalette.mint : RGBColor(hex: 0x0F7A55)
             fill = BoardPalette.mint.opacity(palette.highContrast ? 0.3 : 0.16)

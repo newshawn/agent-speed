@@ -19,7 +19,7 @@ final class BoardContentStack {
 
         static func of(_ style: BoardStyle) -> RowSpring {
             switch style {
-            case .glass, .telemetry: RowSpring(duration: 0.45, bounce: 0)
+            case .glass: RowSpring(duration: 0.45, bounce: 0)
             case .timing: RowSpring(duration: 0.45, bounce: 0.28)
             case .neon: RowSpring(duration: 0.45, bounce: 0.1)
             }

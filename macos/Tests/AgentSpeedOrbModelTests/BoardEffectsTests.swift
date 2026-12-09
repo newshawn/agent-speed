@@ -28,9 +28,7 @@ struct BoardEffectsTests {
 
     @Test func cometCountsPerStyleAndTier() {
         let heats = [0.0, 0.2, 0.4, 0.6, 0.9]
-        let expected: [BoardStyle: [Int]] = [
-            .glass: [1, 1, 2, 3, 4], .timing: [1, 1, 2, 2, 3], .neon: [1, 2, 3, 4, 4], .telemetry: [1, 1, 2, 3, 4],
-        ]
+        let expected: [BoardStyle: [Int]] = [.glass: [1, 1, 2, 3, 4], .timing: [1, 1, 2, 2, 3], .neon: [1, 2, 3, 4, 4]]
         for (style, counts) in expected {
             var fx = Self.effects(style)
             for (heat, count) in zip(heats, counts) {

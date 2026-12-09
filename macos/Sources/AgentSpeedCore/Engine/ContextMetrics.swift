@@ -155,3 +155,25 @@ public struct CacheEfficiency: Equatable, Hashable, Sendable {
         return min(1, max(0, Double(cachedInput) / Double(totalInput)))
     }
 }
+
+/// Shared concise formatters for latency and countdown readouts across Core/UI.
+public enum TelemetryFormat {
+    public static func latency(_ ms: Int64) -> String {
+        if ms < 1000 { return "\(max(0, ms))ms" }
+        let sec = Double(ms) / 1000.0
+        return sec < 10 ? String(format: "%.1fs", sec) : String(format: "%.0fs", sec)
+    }
+
+    public static func duration(_ ms: Int64) -> String {
+        if ms < 1000 { return "\(max(0, ms))ms" }
+        let sec = Double(ms) / 1000.0
+        if sec < 60 { return String(format: "%.1fs", sec) }
+        let totalSec = Int(sec.rounded())
+        return "\(totalSec / 60)m\(totalSec % 60)s"
+    }
+
+    public static func countdown(_ sec: Int) -> String {
+        let clamped = max(0, sec)
+        return String(format: "%d:%02d", clamped / 60, clamped % 60)
+    }
+}

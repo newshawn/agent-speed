@@ -90,12 +90,6 @@ struct HistoryView: View {
                         .padding(.bottom, HistoryLayout.sectionSpacing)
                     HistoryModelRankingCard(content: content, l10n: model.l10n)
                         .padding(.bottom, HistoryLayout.sectionSpacing)
-                    if content.source == nil || content.source == .antigravity {
-                        SafetyMonitorSection(snapshot: model.safety, l10n: model.l10n) {
-                            model.refreshSafetyMonitor()
-                        }
-                        .padding(.bottom, HistoryLayout.sectionSpacing)
-                    }
                     EffortHistorySection(model: model)
                         .padding(.bottom, HistoryLayout.sectionSpacing)
                     PerfHistorySection(model: model)

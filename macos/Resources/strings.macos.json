@@ -612,12 +612,6 @@
     "en": "When you turn it on in Settings → API → Local Network, Agent Speed lets devices on your network read the live speed and sends it to devices you add.",
     "ja": "「設定 → API → ローカルネットワーク」でオンにすると、Agent Speed はネットワーク内のデバイスにライブ速度を読み取らせ、追加したデバイスへ送信します。"
   },
-  "boards.style.telemetry": {
-    "zh-Hant": "診斷看板",
-    "zh-Hans": "诊断看板",
-    "en": "Telemetry",
-    "ja": "診断ボード"
-  },
   "telemetry.kpi.ttft": {
     "zh-Hant": "首字延遲",
     "zh-Hans": "首字延迟",
@@ -911,5 +905,269 @@
     "zh-Hans": "上下文：%@",
     "en": "Context: %@",
     "ja": "コンテキスト: %@"
+  },
+  "inspector.title": {
+    "zh-Hant": "工作階段診斷",
+    "zh-Hans": "会话诊断",
+    "en": "Session Inspector",
+    "ja": "セッション診断"
+  },
+  "inspector.open": {
+    "zh-Hant": "工作階段診斷…",
+    "zh-Hans": "会话诊断…",
+    "en": "Session Inspector…",
+    "ja": "セッション診断…"
+  },
+  "mac.dashboard.inspector": {
+    "zh-Hant": "即時診斷",
+    "zh-Hans": "实时诊断",
+    "en": "Inspector",
+    "ja": "診断パネル"
+  },
+  "mac.dashboard.inspectorHint": {
+    "zh-Hant": "開啟工作階段診斷大視窗（上下文構成、呼叫明細、配額與安全審查）",
+    "zh-Hans": "打开会话诊断大窗口（上下文构成、调用明细、配额与安全审查）",
+    "en": "Open Session Inspector window (context breakdown, step details, quotas & safety)",
+    "ja": "セッション診断ウィンドウを開く（コンテキスト構成、ステップ詳細、クォータと安全審査）"
+  },
+  "inspector.tab.overview": {
+    "zh-Hant": "即時總覽",
+    "zh-Hans": "实时总览",
+    "en": "Overview",
+    "ja": "概要"
+  },
+  "inspector.tab.steps": {
+    "zh-Hant": "呼叫明細",
+    "zh-Hans": "调用明细",
+    "en": "Steps",
+    "ja": "ステップ明細"
+  },
+  "inspector.tab.quotaSafety": {
+    "zh-Hant": "配額與安全",
+    "zh-Hans": "配额与安全",
+    "en": "Quotas & Safety",
+    "ja": "クォータ・安全"
+  },
+  "inspector.toolbar.session": {
+    "zh-Hant": "切換工作階段",
+    "zh-Hans": "切换会话",
+    "en": "Session",
+    "ja": "セッション"
+  },
+  "inspector.toolbar.refresh": {
+    "zh-Hant": "重新整理",
+    "zh-Hans": "刷新",
+    "en": "Refresh",
+    "ja": "更新"
+  },
+  "inspector.toolbar.exportHint": {
+    "zh-Hant": "將目前工作階段的呼叫明細匯出為 CSV",
+    "zh-Hans": "将当前会话的调用明细导出为 CSV",
+    "en": "Export current session steps as CSV",
+    "ja": "現在のセッション明細を CSV で書き出す"
+  },
+  "inspector.noSessions": {
+    "zh-Hant": "暫無本機 Antigravity 工作階段",
+    "zh-Hans": "暂无本地 Antigravity 会话",
+    "en": "No local Antigravity sessions found",
+    "ja": "ローカルの Antigravity セッションがありません"
+  },
+  "inspector.header.steps": {
+    "zh-Hant": "%d 步呼叫",
+    "zh-Hans": "%d 步调用",
+    "en": "%d steps",
+    "ja": "%d ステップ"
+  },
+  "inspector.header.compactions": {
+    "zh-Hant": "%d 次壓縮",
+    "zh-Hans": "%d 次压缩",
+    "en": "%d compactions",
+    "ja": "%d 回圧縮"
+  },
+  "inspector.footer.updated": {
+    "zh-Hant": "更新於 %@",
+    "zh-Hans": "更新于 %@",
+    "en": "Updated %@",
+    "ja": "更新: %@"
+  },
+  "inspector.footer.loading": {
+    "zh-Hant": "正在讀取本機工作階段…",
+    "zh-Hans": "正在读取本地会话…",
+    "en": "Reading local session…",
+    "ja": "ローカルセッションを読み込み中…"
+  },
+  "inspector.footer.localOnly": {
+    "zh-Hant": "純本機唯讀解析 · 關窗即釋放記憶體與排程",
+    "zh-Hans": "纯本地只读解析 · 关窗即释放内存与定时刷新",
+    "en": "Local read-only · Full teardown on close",
+    "ja": "ローカル読取専用・閉じると即時解放"
+  },
+  "inspector.kpi.speed": {
+    "zh-Hant": "輸出速率",
+    "zh-Hans": "输出速率",
+    "en": "Output Speed",
+    "ja": "出力速度"
+  },
+  "inspector.kpi.sessionAvg": {
+    "zh-Hant": "工作階段均速 %@",
+    "zh-Hans": "会话均速 %@",
+    "en": "session avg %@",
+    "ja": "セッション平均 %@"
+  },
+  "inspector.kpi.cachedIn": {
+    "zh-Hant": "快取讀取 %@",
+    "zh-Hans": "缓存读取 %@",
+    "en": "cached %@",
+    "ja": "キャッシュ %@"
+  },
+  "inspector.kpi.sessionCost": {
+    "zh-Hant": "工作階段費用（API 等值）",
+    "zh-Hans": "会话费用（API 等值）",
+    "en": "Session Cost (API eq.)",
+    "ja": "セッション費用（API換算）"
+  },
+  "inspector.kpi.outShort": {
+    "zh-Hant": "輸出",
+    "zh-Hans": "输出",
+    "en": "out",
+    "ja": "出力"
+  },
+  "inspector.chart.stepSpeed": {
+    "zh-Hant": "最近呼叫速率走勢",
+    "zh-Hans": "最近调用速率走势",
+    "en": "Recent Step Throughput",
+    "ja": "直近ステップの出力速度"
+  },
+  "inspector.quota.antigravity": {
+    "zh-Hant": "Antigravity 配額池",
+    "zh-Hans": "Antigravity 配额池",
+    "en": "Antigravity Quotas",
+    "ja": "Antigravity クォータ"
+  },
+  "inspector.quota.allSources": {
+    "zh-Hant": "全來源訂閱配額池",
+    "zh-Hans": "全来源订阅配额池",
+    "en": "Subscription Quota Pools",
+    "ja": "サブスクリプション・クォータ"
+  },
+  "inspector.quota.viewAll": {
+    "zh-Hant": "檢視全部",
+    "zh-Hans": "查看全部",
+    "en": "View All",
+    "ja": "すべて表示"
+  },
+  "inspector.quota.count": {
+    "zh-Hant": "%d 個來源",
+    "zh-Hans": "%d 个来源",
+    "en": "%d sources",
+    "ja": "%d ソース"
+  },
+  "inspector.quota.empty": {
+    "zh-Hant": "暫無已連線的配額快照（請確認對應客戶端正在執行）",
+    "zh-Hans": "暂无已连接的配额快照（请确认对应客户端正在运行）",
+    "en": "No active quota snapshots yet",
+    "ja": "有効なクォータ情報がありません"
+  },
+  "inspector.safety.empty": {
+    "zh-Hant": "近 24 小時未偵測到 Antigravity 背景安全審查紀錄",
+    "zh-Hans": "近 24 小时未检测到 Antigravity 后台安全审查记录",
+    "en": "No Antigravity background safety reviews in the last 24h",
+    "ja": "直近24時間にバックグラウンド安全審査の記録はありません"
+  },
+  "inspector.filter.all": {
+    "zh-Hant": "全部",
+    "zh-Hans": "全部",
+    "en": "All",
+    "ja": "すべて"
+  },
+  "inspector.filter.slowTtft": {
+    "zh-Hant": "慢首字 >5s",
+    "zh-Hans": "慢首字 >5s",
+    "en": "Slow TTFT >5s",
+    "ja": "初回遅延 >5s"
+  },
+  "inspector.filter.lowCache": {
+    "zh-Hant": "低快取 <50%",
+    "zh-Hans": "低缓存 <50%",
+    "en": "Low Cache <50%",
+    "ja": "低キャッシュ <50%"
+  },
+  "inspector.filter.compaction": {
+    "zh-Hant": "壓縮步驟",
+    "zh-Hans": "压缩步骤",
+    "en": "Compaction",
+    "ja": "圧縮"
+  },
+  "inspector.filter.error": {
+    "zh-Hant": "異常",
+    "zh-Hans": "异常",
+    "en": "Errors",
+    "ja": "エラー"
+  },
+  "inspector.steps.searchPlaceholder": {
+    "zh-Hant": "篩選模型或步號…",
+    "zh-Hans": "筛选模型或步号…",
+    "en": "Filter model or #step…",
+    "ja": "モデルやステップ番号で検索…"
+  },
+  "inspector.steps.count": {
+    "zh-Hant": "共 %d 筆",
+    "zh-Hans": "共 %d 条",
+    "en": "%d rows",
+    "ja": "%d 件"
+  },
+  "inspector.steps.empty": {
+    "zh-Hant": "目前篩選條件下無步驟資料",
+    "zh-Hans": "当前筛选条件下无步骤数据",
+    "en": "No steps match the current filter",
+    "ja": "条件に一致するステップがありません"
+  },
+  "inspector.steps.copyRow": {
+    "zh-Hant": "複製此步摘要",
+    "zh-Hans": "复制此步摘要",
+    "en": "Copy step summary",
+    "ja": "ステップ概要をコピー"
+  },
+  "inspector.col.time": {
+    "zh-Hant": "時間",
+    "zh-Hans": "时间",
+    "en": "Time",
+    "ja": "時刻"
+  },
+  "inspector.col.model": {
+    "zh-Hant": "模型",
+    "zh-Hans": "模型",
+    "en": "Model",
+    "ja": "モデル"
+  },
+  "inspector.col.duration": {
+    "zh-Hant": "耗時",
+    "zh-Hans": "耗时",
+    "en": "Dur.",
+    "ja": "所要"
+  },
+  "inspector.col.output": {
+    "zh-Hant": "思考/正文",
+    "zh-Hans": "思考/正文",
+    "en": "Think/Out",
+    "ja": "思考/応答"
+  },
+  "inspector.col.cost": {
+    "zh-Hant": "費用",
+    "zh-Hans": "费用",
+    "en": "Cost",
+    "ja": "費用"
+  },
+  "inspector.badge.compaction": {
+    "zh-Hant": "壓縮",
+    "zh-Hans": "压缩",
+    "en": "COMPACT",
+    "ja": "圧縮"
+  },
+  "inspector.badge.error": {
+    "zh-Hant": "異常",
+    "zh-Hans": "异常",
+    "en": "ERR",
+    "ja": "異常"
   }
 }

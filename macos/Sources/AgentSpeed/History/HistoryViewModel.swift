@@ -38,27 +38,18 @@ final class HistoryViewModel {
     private(set) var perfSelection: PerfHistoryKey?
     private(set) var content: HistoryContent
     private(set) var perf: PerfHistoryContent
-    /// On-demand Antigravity background safety review summary (scanned only when window opens or refreshes).
-    private(set) var safety: SafetyMonitorSnapshot = .empty
     /// Whether the window is open. A closed window keeps its filter but neither rebuilds its content nor shows its
     /// views: the data it follows changes every few seconds, and none of it is laid out until the window opens again.
     var isOpen = true {
         didSet {
-            if !isOpen {
-                perfSelection = nil
-                safety = .empty
-                return
-            }
-            if needsRebuild { rebuild() }
-            refreshSafetyMonitor()
+            if !isOpen { perfSelection = nil }
+            if isOpen, needsRebuild { rebuild() }
         }
     }
 
     @ObservationIgnored private var needsRebuild = false
     @ObservationIgnored private var dataLoop: ObservationLoop?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
-    @ObservationIgnored private let safetyScanner = AntigravitySafetyScanner()
-    @ObservationIgnored private var safetyScanTask: Task<Void, Never>?
 
     init(store: HistoryStore, l10n: Localizer, accessibility: AccessibilityState, cost: CostDisplay, traffic: TrafficStore) {
         self.store = store
@@ -184,22 +175,6 @@ final class HistoryViewModel {
 
     func refresh() {
         store.refresh()
-        refreshSafetyMonitor()
-    }
-
-    /// Scans local Antigravity glog files off the main thread on demand (only while Usage History is open).
-    func refreshSafetyMonitor() {
-        guard isOpen else { return }
-        safetyScanTask?.cancel()
-        let scanner = safetyScanner
-        safetyScanTask = Task.detached(priority: .utility) { [weak self] in
-            let snap = scanner.scan()
-            guard !Task.isCancelled else { return }
-            await MainActor.run { [weak self] in
-                guard let self, self.isOpen else { return }
-                if self.safety != snap { self.safety = snap }
-            }
-        }
     }
 
     /// The range is the single day that is still being written (DESIGN 4b: today's figures update live).

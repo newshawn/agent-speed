@@ -24,13 +24,9 @@ struct BoardGeometryTests {
     }
 
     @Test func theRankingFollowsTheHeroTable() {
-        let expected: [BoardStyle: [Double]] = [
-            .glass: [138, 186, 254], .timing: [139, 187, 257], .neon: [136, 186, 256], .telemetry: [138, 186, 254],
-        ]
-        let bands: [BoardStyle: [(Double, Double)]] = [
-            .glass: [(12, 78), (14, 86), (16, 94)], .timing: [(14, 72), (16, 80), (18, 88)],
-            .neon: [(12, 92), (14, 100), (16, 108)], .telemetry: [(12, 78), (14, 86), (16, 94)],
-        ]
+        let expected: [BoardStyle: [Double]] = [.glass: [138, 186, 254], .timing: [139, 187, 257], .neon: [136, 186, 256]]
+        let bands: [BoardStyle: [(Double, Double)]] = [.glass: [(12, 78), (14, 86), (16, 94)], .timing: [(14, 72), (16, 80), (18, 88)],
+                                                       .neon: [(12, 92), (14, 100), (16, 108)]]
         for style in BoardStyle.allCases {
             for (index, size) in Self.sizes.enumerated() {
                 let geometry = BoardGeometry(style, size, readouts: .all)
@@ -100,7 +96,6 @@ struct BoardGeometryTests {
         // (height, hidden height, 思考 baseline, 費用 baseline) per size.
         let tables: [BoardStyle: [(Double, Double, Double, Double)]] = [
             .glass: [(75, 58, 51, 68), (84, 67, 62, 79), (90, 73, 69, 86)],
-            .telemetry: [(75, 58, 51, 68), (84, 67, 62, 79), (90, 73, 69, 86)],
             .neon: [(74.5, 57.5, 50.5, 67.5), (83, 65, 59, 77), (87.5, 69.5, 64.5, 82.5)],
             .timing: [(51, 36, 32, 47), (58, 41, 36.5, 53.5), (65, 46, 41, 60)],
         ]

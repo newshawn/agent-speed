@@ -40,7 +40,7 @@ public extension BoardEffects {
             burst(x: number.maxX, y: number.midY, BoardBurst(count: 10, speed: 150, angle: 0, spread: 0.7, life: 0.6,
                                                               colors: BoardFXPalette(hot, .fxWhite), size: 1.3, gravity: 0,
                                                               drag: 2.2))
-        case .glass, .neon, .telemetry:
+        case .glass, .neon:
             let count = min(22, 6 + Int((max(0, rise) * 40).rounded()))
             burst(x: number.midX, y: number.midY - number.height * 0.3,
                   BoardBurst(count: count, speed: 90, angle: -.pi / 2, spread: 1.6, life: 1.1,

@@ -47,7 +47,7 @@ public struct BoardGeometry: Equatable, Sendable {
     /// The hero band's height; neon's grows by 10 / 8 / 8 with the sub-gauge.
     public var bandHeight: Double {
         switch style {
-        case .glass, .telemetry: per(78, 86, 94)
+        case .glass: per(78, 86, 94)
         case .timing: per(72, 80, 88)
         case .neon: hasGauge ? per(92, 100, 108) : per(82, 92, 100)
         }
@@ -81,7 +81,7 @@ public struct BoardGeometry: Equatable, Sendable {
     /// The footer's share of the board below the ranking.
     private var footerHeight: Double {
         switch style {
-        case .glass, .telemetry: 38
+        case .glass: 38
         case .timing: 32
         case .neon: 36
         }
@@ -91,13 +91,13 @@ public struct BoardGeometry: Equatable, Sendable {
     public var rankingTop: Double {
         if hasGauge {
             switch style {
-            case .glass, .telemetry: return stripTop + stripHeight
+            case .glass: return stripTop + stripHeight
             case .timing: return stripTop + stripHeight + 5
             case .neon: return bandTop + bandHeight + 4
             }
         }
         switch style {
-        case .glass, .telemetry: return inset + bandHeight + 4
+        case .glass: return inset + bandHeight + 4
         case .timing: return inset + per(70, 78, 86) + 8
         case .neon: return inset + bandHeight + 2
         }
@@ -122,7 +122,7 @@ public struct BoardGeometry: Equatable, Sendable {
         guard !isLegacy else {
             switch style {
             // Neon's prototype used the glass box.
-            case .glass, .neon, .telemetry: return side - (inset + per(78, 86, 94) + 4) - 38 - 8
+            case .glass, .neon: return side - (inset + per(78, 86, 94) + 4) - 38 - 8
             case .timing: return side - (inset + per(70, 78, 86) + 8) - 32 - 6
             }
         }
@@ -154,7 +154,7 @@ public struct BoardGeometry: Equatable, Sendable {
     /// The value column.
     public var valueColumn: Double {
         switch style {
-        case .glass, .neon, .telemetry: hasIntelligence ? 44 : 46
+        case .glass, .neon: hasIntelligence ? 44 : 46
         case .timing: size == .small ? (hasIntelligence ? 40 : 44) : (hasIntelligence ? 42 : 46)
         }
     }

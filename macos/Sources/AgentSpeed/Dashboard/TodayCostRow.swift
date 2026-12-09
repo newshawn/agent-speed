@@ -194,7 +194,7 @@ private struct TodayEfficiencyStrip: View {
                 }
                 Spacer(minLength: Spacing.xs)
                 if let ttft {
-                    Text("TTFT " + BoardTelemetryContent.formatLatency(ttft))
+                    Text("TTFT " + TelemetryFormat.latency(ttft))
                         .font(.system(size: 11, weight: .medium).monospacedDigit())
                         .foregroundStyle(.dashboardSecondary)
                         .lineLimit(1)

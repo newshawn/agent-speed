@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands {
     private var dashboard: DashboardController?
     private var settingsWindow: SettingsWindowController?
     private var historyWindow: HistoryWindowController?
+    private var inspectorWindow: InspectorWindowController?
     private var updateWindow: UpdateWindowController?
     private var updateScheduler: UpdateScheduler?
     private let updateNotifier = UpdateNotifier()
@@ -32,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands {
         self.dashboard = dashboard
         settingsWindow = SettingsWindowController(model: model)
         historyWindow = HistoryWindowController(model: model)
+        inspectorWindow = InspectorWindowController(model: model)
         let statusItem = StatusItemController(model: model)
         self.statusItem = statusItem
         dashboard.onVisibilityChange = { [weak statusItem, weak model] shown in
@@ -128,6 +130,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands {
         showHistory(source: nil)
     }
 
+    @objc func openInspectorFromMenu(_ sender: Any?) {
+        showInspector(agentId: nil)
+    }
+
     /// Live reporting gets up to a second for its leaving report (REPORTING 7.1).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let report = model?.report else { return .terminateNow }
@@ -191,6 +197,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands {
         dashboard?.close()
         model?.startHistory()
         historyWindow?.show(source: nil, host: host)
+    }
+
+    func showInspector(agentId: String?) {
+        dashboard?.close()
+        inspectorWindow?.show(agentId: agentId)
     }
 
     func setOrbsVisible(_ visible: Bool) {

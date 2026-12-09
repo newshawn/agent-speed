@@ -12,7 +12,6 @@ enum BoardContentBuilders {
         case .glass: BoardGlassContent(size: size, dark: dark, highContrast: highContrast, l10n: l10n, capsules: capsules)
         case .timing: BoardTimingContent(size: size, dark: dark, highContrast: highContrast, l10n: l10n, capsules: capsules)
         case .neon: BoardNeonContent(size: size, dark: dark, highContrast: highContrast, l10n: l10n, capsules: capsules)
-        case .telemetry: BoardTelemetryContent(size: size, dark: dark, highContrast: highContrast, l10n: l10n)
         }
     }
 

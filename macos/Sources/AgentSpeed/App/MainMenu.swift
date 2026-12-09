@@ -12,6 +12,7 @@ enum MainMenu {
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: l10n("menu.settings"), action: #selector(AppDelegate.openSettingsFromMenu(_:)), keyEquivalent: ",")
         appMenu.addItem(withTitle: l10n("history.open"), action: #selector(AppDelegate.openHistoryFromMenu(_:)), keyEquivalent: "y")
+        appMenu.addItem(withTitle: l10n("inspector.title"), action: #selector(AppDelegate.openInspectorFromMenu(_:)), keyEquivalent: "i")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: l10n("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu

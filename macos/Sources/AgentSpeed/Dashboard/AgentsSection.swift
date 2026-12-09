@@ -36,6 +36,19 @@ struct AgentsSection: View {
         VStack(alignment: .leading, spacing: DashboardLayout.rowSpacing) {
             HStack(spacing: Spacing.s) {
                 SectionTitle(text: l10n("dashboard.agents"), latin: model.dashboardLatinCaps)
+                Button {
+                    model.commands?.showInspector(agentId: nil)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "waveform.path.ecg")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(l10n("mac.dashboard.inspector"))
+                            .lineLimit(1)
+                    }
+                }
+                .buttonStyle(DashboardInlineButtonStyle())
+                .help(l10n("mac.dashboard.inspectorHint"))
+                .accessibilityLabel(l10n("mac.dashboard.inspector"))
                 Spacer(minLength: 0)
                 if !rows.isEmpty {
                     HStack(spacing: AgentIntelligenceColumn.gap) {

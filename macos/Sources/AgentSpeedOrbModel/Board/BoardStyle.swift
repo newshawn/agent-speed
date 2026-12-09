@@ -2,7 +2,7 @@ import Foundation
 
 /// The look of a leaderboard board (DESIGN 2c). Unknown values from a newer version decode as `glass`.
 public enum BoardStyle: String, CaseIterable, Codable, Sendable, Identifiable {
-    case glass, timing, neon, telemetry
+    case glass, timing, neon
 
     public var id: String { rawValue }
 
@@ -19,7 +19,6 @@ public enum BoardStyle: String, CaseIterable, Codable, Sendable, Identifiable {
         case .glass: 26
         case .timing: 20
         case .neon: 22
-        case .telemetry: 22
         }
     }
 }
