@@ -80,6 +80,7 @@ public final class AntigravitySafetyScanner: @unchecked Sendable {
     }
 
     private let logDirs: [String]
+    private let lock = NSLock()
     private var cursors: [String: FileCursor] = [:]
     private var events: [SafetyReviewEvent] = []
     private var seenIds: Set<String> = []
@@ -100,6 +101,12 @@ public final class AntigravitySafetyScanner: @unchecked Sendable {
 
     /// Performs an incremental read-only scan of local log files modified within the last 24 hours.
     public func scan(now: Date = Date()) -> SafetyMonitorSnapshot {
+        lock.withLock {
+            scanLocked(now: now)
+        }
+    }
+
+    private func scanLocked(now: Date) -> SafetyMonitorSnapshot {
         let nowMs = Int64(now.timeIntervalSince1970 * 1000)
         let cutoff24h = nowMs - Self.dayMs
         let cutoff5h = nowMs - Self.fiveHoursMs

@@ -35,7 +35,11 @@ final class InspectorToolbar: NSObject, NSToolbarDelegate {
         sessionPopup.bezelStyle = .toolbar
         sessionPopup.target = self
         sessionPopup.action = #selector(sessionChanged(_:))
-        (sessionPopup.cell as? NSPopUpButtonCell)?.lineBreakMode = .byTruncatingTail
+        if let cell = sessionPopup.cell as? NSPopUpButtonCell {
+            cell.usesSingleLineMode = true
+            cell.lineBreakMode = .byTruncatingTail
+            cell.truncatesLastVisibleLine = true
+        }
         sessionPopup.widthAnchor.constraint(lessThanOrEqualToConstant: 230).isActive = true
         sessionPopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
 
@@ -160,7 +164,6 @@ final class InspectorToolbar: NSObject, NSToolbarDelegate {
 
     @objc private func refreshClicked(_ sender: Any?) {
         model.reload(quiet: false)
-        if model.selectedTab == .quotaSafety { model.refreshSafety() }
     }
 
     @objc private func exportClicked(_ sender: Any?) {

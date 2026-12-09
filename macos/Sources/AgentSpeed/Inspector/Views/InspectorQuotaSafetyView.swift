@@ -16,7 +16,7 @@ struct InspectorQuotaSafetyView: View {
             safetyCard(dark: dark, l10n: l10n)
         }
         .onAppear {
-            if model.safety.isEmpty { model.refreshSafety() }
+            model.ensureSafetyLoaded()
         }
     }
 

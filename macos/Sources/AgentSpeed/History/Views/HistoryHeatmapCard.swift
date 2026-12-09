@@ -47,12 +47,16 @@ struct HistoryHeatmapCard: View {
                     // Month markers aligned to columns
                     HStack(spacing: Self.cellGap) {
                         ForEach(Array(grid.weeks.enumerated()), id: \.offset) { idx, _ in
-                            Text(grid.monthLabels[idx] ?? "")
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(.historySecondary)
-                                .frame(width: Self.cellSize, alignment: .leading)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
+                            Color.clear
+                                .frame(width: Self.cellSize, height: 12)
+                                .overlay(alignment: .leading) {
+                                    if let label = grid.monthLabels[idx] {
+                                        Text(label)
+                                            .font(.system(size: 9.5, weight: .medium))
+                                            .foregroundStyle(.historySecondary)
+                                            .fixedSize()
+                                    }
+                                }
                         }
                     }
                     .frame(height: 12)

@@ -49,8 +49,8 @@ final class InspectorViewModel {
 
     var selectedTab: InspectorTab = .overview {
         didSet {
-            if selectedTab == .quotaSafety, safety.isEmpty {
-                refreshSafety()
+            if selectedTab == .quotaSafety {
+                ensureSafetyLoaded()
             }
         }
     }
@@ -73,6 +73,7 @@ final class InspectorViewModel {
             if !isOpen {
                 loadTask?.cancel()
                 safetyTask?.cancel()
+                hasLoadedSafety = false
                 inspection = nil
                 safety = .empty
             }
@@ -82,6 +83,7 @@ final class InspectorViewModel {
     @ObservationIgnored private let safetyScanner = AntigravitySafetyScanner()
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var safetyTask: Task<Void, Never>?
+    @ObservationIgnored private var hasLoadedSafety = false
 
     init(appModel: AppModel) {
         self.appModel = appModel
@@ -195,6 +197,11 @@ final class InspectorViewModel {
         reload(preferredPath: path, quiet: false)
     }
 
+    func ensureSafetyLoaded() {
+        guard isOpen, !hasLoadedSafety, safetyTask == nil else { return }
+        refreshSafety()
+    }
+
     func refreshSafety() {
         guard isOpen else { return }
         safetyTask?.cancel()
@@ -204,6 +211,8 @@ final class InspectorViewModel {
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
                 guard let self, self.isOpen else { return }
+                self.hasLoadedSafety = true
+                self.safetyTask = nil
                 if self.safety != snap { self.safety = snap }
             }
         }
