@@ -178,6 +178,9 @@ struct RemoteHostsUITests {
         #expect(model.hostOrder == [RemoteHost.localId, Self.a, Self.b])
         let a = model.settings.remoteHosts.host(Self.a)!
         let b = model.settings.remoteHosts.host(Self.b)!
+        #expect(model.remoteStatus(of: a).status == .networkOff)
+        #expect(model.remoteStatus(of: b).status == .networkOff)
+        model.settings.networkEnabled = true
         #expect(model.remoteStatus(of: a).status == .connecting)
         #expect(model.remoteStatus(of: b).status == .disabled)
         model.settings.networkEnabled = false
@@ -191,6 +194,7 @@ struct RemoteHostsUITests {
 
     @Test func aHistoryTooLargeToSyncIsNotedWhateverTheConnectionDoes() {
         let model = Self.model()
+        model.settings.networkEnabled = true
         model.addRemoteHost(RemoteHost(id: Self.a, destination: "devbox"))
         model.addRemoteHost(RemoteHost(id: Self.b, destination: "gpu", enabled: false))
         let a = model.settings.remoteHosts.host(Self.a)!

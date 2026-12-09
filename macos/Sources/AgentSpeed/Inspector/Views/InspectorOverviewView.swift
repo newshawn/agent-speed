@@ -2,7 +2,7 @@ import AgentSpeedCore
 import SwiftUI
 
 /// Tab 1 (Live Overview): mirrors Figure 2's 5-card summary row + wide 10-bucket context composition card +
-/// two-column step throughput chart & quota overview.
+/// two-column step throughput chart & offline compliance/safety quick card.
 struct InspectorOverviewView: View {
     let model: InspectorViewModel
     let wide: Bool
@@ -24,10 +24,10 @@ struct InspectorOverviewView: View {
                 // 2. Wide 10-Bucket Context Window Composition Card
                 contextCompositionCard(insp: insp, dark: dark, l10n: l10n)
 
-                // 3. Bottom Two-Column Row: Step Throughput Trend | Active Quota Snapshot
+                // 3. Bottom Two-Column Row: Step Throughput Trend | Offline Compliance & Safety Quick Card
                 HStack(alignment: .top, spacing: HistoryLayout.cardSpacing) {
                     stepThroughputCard(insp: insp, tint: tint, l10n: l10n)
-                    quotaQuickCard(dark: dark, l10n: l10n)
+                    complianceSafetyQuickCard(dark: dark, l10n: l10n)
                 }
             } else if model.isLoading {
                 ProgressView()
@@ -323,66 +323,90 @@ struct InspectorOverviewView: View {
         .historyCard()
     }
 
-    private func quotaQuickCard(dark: Bool, l10n: Localizer) -> some View {
-        let snap = model.appModel.quota.snapshot(.antigravity)
-        let nowMs = model.appModel.quota.clockMs
+    private func complianceSafetyQuickCard(dark: Bool, l10n: Localizer) -> some View {
+        let safety = model.safety
         return VStack(alignment: .leading, spacing: Spacing.s) {
-            HStack {
-                Text(l10n("inspector.quota.antigravity"))
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.shield.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.green)
+                Text(l10n("inspector.compliance.title"))
                     .font(HistoryFont.sectionTitle)
                 Spacer()
                 Button {
                     model.selectedTab = .quotaSafety
                 } label: {
-                    Text(l10n("inspector.quota.viewAll"))
+                    Text(l10n("inspector.compliance.viewDetails"))
                         .font(.system(size: 11, weight: .medium))
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.accentColor)
             }
-            if let snap, !snap.windows.isEmpty {
-                VStack(spacing: 10) {
-                    ForEach(Array(snap.windows.enumerated()), id: \.offset) { _, win in
-                        let fraction = min(1, max(0, win.usedPercent / 100))
-                        let winTag = win.kind == .sevenDay ? "7d" : "5h"
-                        let title = win.name.map { "\($0) \(winTag)" } ?? "Antigravity \(winTag)"
-                        let fillColor: Color = fraction >= 0.9 ? .red : fraction >= 0.75 ? .orange
-                            : SourceKind.antigravity.tint(dark: dark)
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(title)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                Spacer()
-                                Text("\(Int(win.usedPercent.rounded()))%")
-                                    .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                                if let resetMs = win.resetsAtMs {
-                                    Text(Self.formatReset(resetMs: resetMs, nowMs: nowMs))
-                                        .font(.system(size: 10.5).monospacedDigit())
-                                        .foregroundStyle(.historySecondary)
-                                }
-                            }
-                            QuotaBar(
-                                fraction: fraction,
-                                pace: nil,
-                                fill: fillColor,
-                                track: Color.primary.opacity(dark ? 0.12 : 0.08),
-                                tick: Color.primary.opacity(0.35),
-                                animation: nil
-                            )
-                        }
-                    }
-                }
-            } else {
-                Text(l10n("inspector.quota.empty"))
-                    .font(.system(size: 12))
+
+            HStack(spacing: 8) {
+                Text(l10n("inspector.compliance.badge"))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.green)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.green.opacity(dark ? 0.18 : 0.12), in: Capsule())
+                Text(l10n("inspector.compliance.subtitle"))
+                    .font(.system(size: 11))
                     .foregroundStyle(.historySecondary)
-                    .frame(maxWidth: .infinity, minHeight: 90, alignment: .center)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
+
+            HStack(spacing: Spacing.xs) {
+                complianceMiniTile(
+                    label: l10n("history.safety.light"),
+                    value: "\(safety.lightCount24h)",
+                    sub: "24h",
+                    warn: false
+                )
+                complianceMiniTile(
+                    label: l10n("history.safety.heavy"),
+                    value: "\(safety.heavyCount24h)",
+                    sub: "24h",
+                    warn: false
+                )
+                complianceMiniTile(
+                    label: l10n("history.safety.triggered"),
+                    value: "\(safety.triggeredCount24h)",
+                    sub: "24h",
+                    warn: safety.triggeredCount24h > 0
+                )
+            }
+            .padding(.top, 2)
         }
         .padding(.horizontal, Spacing.m)
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .historyCard()
+        .onAppear {
+            model.ensureSafetyLoaded()
+        }
+    }
+
+    private func complianceMiniTile(label: String, value: String, sub: String, warn: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.historySecondary)
+                .lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(value)
+                    .font(.system(size: 16, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(warn ? .red : .primary)
+                Text(sub)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.historySecondary)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private func emptyState(l10n: Localizer) -> some View {

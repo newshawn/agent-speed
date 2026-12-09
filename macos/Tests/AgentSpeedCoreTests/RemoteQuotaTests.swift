@@ -101,12 +101,16 @@ struct RemoteQuotaTests {
     @Test func sourcesAHostCannotReadAreIgnored() {
         #expect(decode(Self.quotaLine(source: "claudeDesktop")) == .ignored)
         #expect(decode(Self.quotaLine(source: "zcode")) == .ignored)
+        #expect(decode(Self.quotaLine(source: "antigravity")) == .ignored)
+        #expect(decode(Self.quotaLine(source: "gemini")) == .ignored)
         #expect(decode(Self.quotaLine(source: "someday")) == .ignored)
         #expect(decode(#"{"t":"quotaRemoved","source":"qoder"}"#) == .ignored)
+        #expect(decode(#"{"t":"quotaRemoved","source":"antigravity"}"#) == .ignored)
+        #expect(decode(#"{"t":"quotaRemoved","source":"gemini"}"#) == .ignored)
     }
 
     @Test func removedAndBridgeLines() {
-        #expect(decode(#"{"t":"quotaRemoved","source":"gemini"}"#) == .message(.quotaRemoved(hostId: Self.hostId, source: .gemini)))
+        #expect(decode(#"{"t":"quotaRemoved","source":"kimi"}"#) == .message(.quotaRemoved(hostId: Self.hostId, source: .kimi)))
         #expect(invalidField(#"{"t":"quotaRemoved"}"#) == "source")
         #expect(decode(#"{"t":"quotaBridge","state":"waiting","settingsPath":"~/.claude/settings.json"}"#)
                 == .message(.quotaBridge(RemoteQuotaBridge(hostId: Self.hostId, state: .waiting, settingsPath: "~/.claude/settings.json"))))
@@ -160,7 +164,7 @@ struct RemoteQuotaTests {
         let harness = try RemoteHubTests.Harness()
         let host = RemoteHost(id: RemoteHubTests.a, destination: "alpha")
         harness.hub.update(hosts: [host], networkEnabled: true, enabledSources: [.codex], priceTable: RemoteHubTests.prices,
-                           quota: RemoteQuotaSwitches(sources: [.codex, .kimi, .gemini]))
+                           quota: RemoteQuotaSwitches(sources: [.codex, .kimi, .droid]))
         harness.settle()
         let run = try #require(harness.runs("alpha").first)
         #expect(run.writtenLines.first?["quota"]?["sources"]?.array?.compactMap(\.string) == ["codex"])

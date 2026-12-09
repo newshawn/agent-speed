@@ -40,11 +40,35 @@ struct InspectorQuotaSafetyView: View {
                     .foregroundStyle(.historySecondary)
             }
 
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "checkmark.shield.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.green)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(l10n("inspector.compliance.quotaBannerTitle"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text(l10n("inspector.compliance.quotaBannerBody"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.historySecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color.green.opacity(dark ? 0.12 : 0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(Color.green.opacity(dark ? 0.28 : 0.22), lineWidth: 0.75)
+            )
+
             if activeSources.isEmpty {
                 Text(l10n("inspector.quota.empty"))
                     .font(.system(size: 12.5))
                     .foregroundStyle(.historySecondary)
-                    .frame(maxWidth: .infinity, minHeight: 80, alignment: .center)
+                    .frame(maxWidth: .infinity, minHeight: 52, alignment: .center)
             } else {
                 VStack(spacing: 14) {
                     ForEach(activeSources, id: \.0) { source, snap in

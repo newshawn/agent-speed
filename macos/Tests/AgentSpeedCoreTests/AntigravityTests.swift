@@ -98,8 +98,8 @@ struct AntigravityTests {
             var reader = TranscriptReader(path: path)
             let (batch, read) = reader.readDatabase()
             #expect(!read.failed, "\(relative) readable")
-            // A closed WAL database is read immutable and the connection dropped; a rollback-journal one stays open.
-            #expect(reader.hasOpenConnection == !AntigravityDatabase.headerSaysWAL(path), "\(relative) connection")
+            // Every read is zero-touch (`?immutable=1` or short-lived APFS clone) and drops its connection immediately.
+            #expect(!reader.hasOpenConnection, "\(relative) holds no open connection")
             var keys: [String] = []
             var latest: [String: ResponseRecord] = [:]
             parser.consume(.antigravity(batch), deduper: &deduper) { upsert in
@@ -248,7 +248,7 @@ struct AntigravityTests {
         }
 
         read()
-        #expect(reader.hasOpenConnection, "a live database keeps its mode=ro connection")
+        #expect(!reader.hasOpenConnection, "a live WAL database reads via short-lived snapshot and holds no connection")
         #expect(parser.state.project == "live")
         #expect(parser.state.phase == .generating && parser.state.inFlightStartMs == t0 + 150)
         #expect(upserts.isEmpty, "an open planner row is still in flight")
@@ -286,11 +286,12 @@ struct AntigravityTests {
         #expect(!reader.hasOpenConnection)
         #expect(upserts.count == 3)
 
-        // Reopened and continued: a new -wal; the connection opens mode=ro again.
+        // Reopened and continued: a new -wal; read via short-lived APFS snapshot without holding a connection.
         let resumed = try ConversationWriter(reopening: path)
         try resumed.step(4, type: Self.userInput, status: 3, AG.step(created: t0 + 9000, completed: t0 + 9010))
         try resumed.step(5, type: Self.planner, status: 3, Self.plannerDone(t0 + 9050, t0 + 9950, output: 40, id: "r3"))
         read()
+        #expect(!reader.hasOpenConnection)
         #expect(upserts.count == 4 && upserts[3].record.key == "r3")
         #expect(parser.state.malformedLines == 0)
         try resumed.close()
@@ -411,7 +412,7 @@ struct AntigravityTests {
         Thread.sleep(forTimeInterval: 0.55)
         #expect(session.readDirtyDatabases())
         #expect(session.responses.count == 4)
-        #expect(session.openDatabaseCount == 1, "a live database keeps its connection")
+        #expect(session.openDatabaseCount == 0, "snapshot reads hold zero persistent connections")
         try resumed.close()
     }
 
@@ -437,7 +438,7 @@ struct AntigravityTests {
         let session = Self.session(store: store)
         _ = session.seed(todayStartMs: 0)
         #expect(session.responses.count == 18)
-        #expect(session.openDatabaseCount == TranscriptSession.maxOpenDatabases, "open WAL databases are capped")
+        #expect(session.openDatabaseCount == 0, "snapshot reads hold zero open WAL connections")
         let context = SnapshotContext(session: session, todayStartMs: 0)
         #expect(context.warnings.contains(.unsupportedFormat(.antigravity)))
         #expect(session.sessionCounts(todayStartMs: 0)[.antigravity] == 18)
@@ -468,6 +469,99 @@ struct AntigravityTests {
         try writer.step(1, type: Self.planner, status: 3, Self.plannerDone(t0 + 2000, t0 + 2500, output: 7, id: "h-2"))
         let (second, more) = try run()
         #expect(second.filesAnalyzed == 1 && more.map(\.totals.output) == [57])
+        try writer.close()
+    }
+
+    @Test func zeroByteWalOpensImmutableWithoutCreatingShm() throws {
+        let directory = try TempDirectory()
+        let folder = directory.file("conversations")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let t0: Int64 = 1_792_573_200_000
+        let path = folder.appendingPathComponent("6f0e0d0c-0b0a-4908-8706-050403020100.db").path
+        let writer = try ConversationWriter(path: path, trajectory: AG.trajectory(created: t0, uris: ["file:///w/zero-wal"]))
+        try writer.step(0, type: Self.planner, status: 3, Self.plannerDone(t0 + 100, t0 + 900, output: 88, id: "zw-1"))
+        try writer.generation(0, AG.generation([0], responseModel: "gemini-3.1-pro"))
+        try writer.close()
+
+        // Leave behind a 0-byte `-wal` file with no `-shm`, matching closed Antigravity DBs on disk.
+        let walPath = path + "-wal"
+        let shmPath = path + "-shm"
+        #expect(FileManager.default.createFile(atPath: walPath, contents: Data()))
+        #expect(!FileManager.default.fileExists(atPath: shmPath))
+        #expect(!AntigravityDatabase.hasNonEmptyWAL(path))
+
+        let before = Self.listing(folder)
+        let snapshot = try SQLiteReadOnlySnapshot.open(path: path)
+        #expect(snapshot.isImmutable)
+        snapshot.close()
+
+        let (historyBatch, historyRead) = AntigravityDatabase.readHistory(path: path)
+        #expect(!historyRead.failed)
+        #expect(historyBatch?.steps.count == 1)
+
+        var reader = AntigravityReader(path: path)
+        let (liveBatch, liveRead) = reader.read()
+        #expect(!liveRead.failed)
+        #expect(!reader.hasOpenConnection)
+        var parser = AntigravityParser(agentId: path, fileID: 0)
+        var deduper = Deduper()
+        var records: [ResponseRecord] = []
+        if let liveBatch { parser.consume(liveBatch, deduper: &deduper) { records.append($0.record) } }
+        #expect(records.count == 1 && records[0].usage.output == 88 && records[0].model == "gemini-3.1-pro")
+        #expect(!FileManager.default.fileExists(atPath: shmPath), "0-byte WAL must never create a -shm file")
+        #expect(Self.listing(folder) == before)
+    }
+
+    @Test func activeNonEmptyWalSnapshotLeavesSourceShmUntouched() throws {
+        let directory = try TempDirectory()
+        let folder = directory.file("conversations")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let t0: Int64 = 1_792_573_200_000
+        let path = folder.appendingPathComponent("7f0e0d0c-0b0a-4908-8706-050403020100.db").path
+        let writer = try ConversationWriter(path: path, trajectory: AG.trajectory(created: t0, uris: ["file:///w/active-wal"]))
+        try writer.step(0, type: Self.planner, status: 3, Self.plannerDone(t0 + 100, t0 + 900, output: 120, id: "aw-1"))
+        try writer.generation(0, AG.generation([0], responseModel: "gemini-3.1-pro"))
+
+        #expect(AntigravityDatabase.hasNonEmptyWAL(path))
+        let shmPath = path + "-shm"
+        let oldDate = Date(timeIntervalSince1970: 1_735_689_600) // 2025-01-01T00:00:00Z
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: shmPath)
+        let shmBefore = try #require(FileStat.lstat(shmPath))
+
+        let (historyBatch, historyRead) = AntigravityDatabase.readHistory(path: path)
+        #expect(!historyRead.failed)
+        #expect(historyBatch?.steps.count == 1)
+
+        var reader = AntigravityReader(path: path)
+        let (liveBatch, liveRead) = reader.read()
+        #expect(!liveRead.failed)
+        #expect(!reader.hasOpenConnection)
+        var parser = AntigravityParser(agentId: path, fileID: 0)
+        var deduper = Deduper()
+        var records: [ResponseRecord] = []
+        if let liveBatch { parser.consume(liveBatch, deduper: &deduper) { records.append($0.record) } }
+        #expect(records.count == 1 && records[0].usage.output == 120 && records[0].model == "gemini-3.1-pro")
+
+        let shmAfter = try #require(FileStat.lstat(shmPath))
+        #expect(shmAfter == shmBefore, "reading an active WAL DB must never modify or touch source -shm")
+
+        // Also verify a standalone uncheckpointed DB + non-empty -wal WITHOUT any -shm creates zero -shm in source dir.
+        let orphanFolder = directory.file("orphan")
+        try FileManager.default.createDirectory(at: orphanFolder, withIntermediateDirectories: true)
+        let orphanPath = orphanFolder.appendingPathComponent("8f0e0d0c-0b0a-4908-8706-050403020100.db").path
+        try FileManager.default.copyItem(atPath: path, toPath: orphanPath)
+        try FileManager.default.copyItem(atPath: path + "-wal", toPath: orphanPath + "-wal")
+        #expect(!FileManager.default.fileExists(atPath: orphanPath + "-shm"))
+        let beforeOrphan = Self.listing(orphanFolder)
+
+        let (orphanHist, orphanHistRead) = AntigravityDatabase.readHistory(path: orphanPath)
+        #expect(!orphanHistRead.failed && orphanHist?.steps.count == 1)
+        var orphanReader = AntigravityReader(path: orphanPath)
+        let (orphanLive, orphanLiveRead) = orphanReader.read()
+        #expect(!orphanLiveRead.failed && orphanLive?.steps.count == 1 && !orphanReader.hasOpenConnection)
+        #expect(!FileManager.default.fileExists(atPath: orphanPath + "-shm"), "snapshot must never create -shm in source dir")
+        #expect(Self.listing(orphanFolder) == beforeOrphan)
+
         try writer.close()
     }
 }

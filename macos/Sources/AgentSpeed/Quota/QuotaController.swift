@@ -11,7 +11,7 @@ import Observation
 final class QuotaController {
     /// Every source with a quota, in source order.
     static let sources: [SourceKind] = SourceKind.allCases.filter {
-        [.codex, .claudeCode, .claudeDesktop, .grokBuild, .devin, .antigravity, .kimi, .gemini, .droid, .zcode, .qoder,
+        [.codex, .claudeCode, .claudeDesktop, .grokBuild, .devin, .kimi, .droid, .zcode, .qoder,
          .qoderCli, .workbuddy].contains($0)
     }
     static let phaseOneSources: Set<SourceKind> = [.codex, .claudeCode, .claudeDesktop]
@@ -144,9 +144,6 @@ final class QuotaController {
 
     /// Whether the source's app runs and is signed in (QUOTAS 6, 9.1).
     func isActive(_ source: SourceKind) -> Bool {
-        if source == .antigravity {
-            return (apps.runs(.antigravity) || vendor.antigravityRuns) && vendor.signedIn(.antigravity)
-        }
         guard apps.runs(source) else { return false }
         if source == .claudeDesktop {
             return desktop.map { clockMs - $0.observedMs <= Self.desktopSignedInMs } ?? false

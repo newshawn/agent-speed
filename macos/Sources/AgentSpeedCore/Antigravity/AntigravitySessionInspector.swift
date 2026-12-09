@@ -203,27 +203,41 @@ public enum AntigravitySessionInspector {
         }
     }
 
-    /// Performs a single read-only pass over `dbPath`, decoding every planner response, checkpoint compaction step,
-    /// TTFT, per-step cost/savings, and the latest 10-bucket context breakdown, then closes the connection immediately.
+    /// Performs a single zero-touch read-only pass over `dbPath`, decoding every planner response, checkpoint
+    /// compaction step, TTFT, per-step cost/savings, and the latest 10-bucket context breakdown, then closes the
+    /// snapshot immediately without ever touching or creating `-shm` in the source directory.
     public static func inspect(
         dbPath: String,
         title: String? = nil,
         priceBook: PriceBook = PriceBook()
     ) -> SessionInspection? {
         guard let stat = FileStat.lstat(dbPath), stat.isRegularFile else { return nil }
-        let hasWAL = FileStat.lstat(dbPath + "-wal") != nil
-        let preferImmutable = !hasWAL && AntigravityDatabase.headerSaysWAL(dbPath)
-        let connection: SQLiteConnection
-        if let conn = try? SQLiteConnection(path: dbPath, mode: preferImmutable ? .immutable : .readOnly) {
-            connection = conn
-        } else if !preferImmutable, !hasWAL, let conn = try? SQLiteConnection(path: dbPath, mode: .immutable) {
-            connection = conn
-        } else {
+        for attempt in 0..<2 {
+            guard let snapshot = try? SQLiteReadOnlySnapshot.open(path: dbPath) else {
+                if attempt == 0, SQLiteReadOnlySnapshot.hasNonEmptyWAL(dbPath) { continue }
+                return nil
+            }
+            defer { snapshot.close() }
+            if let result = inspect(snapshot: snapshot, dbPath: dbPath, title: title, priceBook: priceBook) {
+                return result
+            }
+            if attempt == 0, SQLiteReadOnlySnapshot.hasNonEmptyWAL(dbPath) { continue }
             return nil
         }
+        return nil
+    }
 
-        let isImmutable = preferImmutable
-        if !isImmutable { try? connection.execute("BEGIN") }
+    private static func inspect(
+        snapshot: SQLiteReadOnlySnapshot,
+        dbPath: String,
+        title: String?,
+        priceBook: PriceBook
+    ) -> SessionInspection? {
+        let connection = snapshot.connection
+        let isImmutable = snapshot.isImmutable
+        if !isImmutable {
+            guard (try? connection.execute("BEGIN")) != nil else { return nil }
+        }
         defer { if !isImmutable { try? connection.execute("COMMIT") } }
 
         let conversationId = String((dbPath as NSString).lastPathComponent.dropLast(3))
@@ -479,31 +493,43 @@ public enum AntigravitySessionInspector {
         guard !conversationIds.isEmpty else { return [:] }
         let dbPath = (storeRoot as NSString).appendingPathComponent("conversation_summaries.db")
         guard FileStat.lstat(dbPath) != nil else { return [:] }
-        let hasWAL = FileStat.lstat(dbPath + "-wal") != nil
-        let preferImmutable = !hasWAL && AntigravityDatabase.headerSaysWAL(dbPath)
-        guard let conn = (try? SQLiteConnection(path: dbPath, mode: preferImmutable ? .immutable : .readOnly))
-                ?? (!preferImmutable && !hasWAL ? try? SQLiteConnection(path: dbPath, mode: .immutable) : nil) else {
+        for attempt in 0..<2 {
+            guard let snapshot = try? SQLiteReadOnlySnapshot.open(path: dbPath) else {
+                if attempt == 0, SQLiteReadOnlySnapshot.hasNonEmptyWAL(dbPath) { continue }
+                return [:]
+            }
+            defer { snapshot.close() }
+            let result: [String: SummaryRow]? = {
+                let conn = snapshot.connection
+                let placeholders = Array(repeating: "?", count: conversationIds.count).joined(separator: ",")
+                let sql = """
+                    SELECT conversation_id, title, step_count, workspace_uris, parent_conversation_id, nesting_depth \
+                    FROM conversation_summaries WHERE conversation_id IN (\(placeholders))
+                    """
+                guard let stmt = try? conn.prepare(sql) else { return nil }
+                for (idx, id) in conversationIds.enumerated() { stmt.bind(Int32(idx + 1), id) }
+                var out: [String: SummaryRow] = [:]
+                do {
+                    try stmt.forEachRow { row in
+                        guard let id = row.string(0) else { return }
+                        let rawTitle = (row.string(1) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let steps = Int(row.int64(2))
+                        let wsRaw = row.string(3) ?? ""
+                        let parent = (row.string(4) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let depth = row.int64(5)
+                        let project = parseFirstWorkspaceBasename(wsRaw) ?? ""
+                        out[id] = SummaryRow(title: rawTitle, project: project, stepCount: steps, isSubagent: !parent.isEmpty || depth > 0)
+                    }
+                    return out
+                } catch {
+                    return nil
+                }
+            }()
+            if let result { return result }
+            if attempt == 0, SQLiteReadOnlySnapshot.hasNonEmptyWAL(dbPath) { continue }
             return [:]
         }
-        let placeholders = Array(repeating: "?", count: conversationIds.count).joined(separator: ",")
-        let sql = """
-            SELECT conversation_id, title, step_count, workspace_uris, parent_conversation_id, nesting_depth \
-            FROM conversation_summaries WHERE conversation_id IN (\(placeholders))
-            """
-        guard let stmt = try? conn.prepare(sql) else { return [:] }
-        for (idx, id) in conversationIds.enumerated() { stmt.bind(Int32(idx + 1), id) }
-        var out: [String: SummaryRow] = [:]
-        try? stmt.forEachRow { row in
-            guard let id = row.string(0) else { return }
-            let rawTitle = (row.string(1) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let steps = Int(row.int64(2))
-            let wsRaw = row.string(3) ?? ""
-            let parent = (row.string(4) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let depth = row.int64(5)
-            let project = parseFirstWorkspaceBasename(wsRaw) ?? ""
-            out[id] = SummaryRow(title: rawTitle, project: project, stepCount: steps, isSubagent: !parent.isEmpty || depth > 0)
-        }
-        return out
+        return [:]
     }
 
     private static func parseFirstWorkspaceBasename(_ raw: String) -> String? {

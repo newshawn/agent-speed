@@ -134,9 +134,7 @@ final class AppSettings {
     var quotaGrokBuild: Bool { didSet { store(quotaGrokBuild, .quotaGrokBuild) } }
     var quotaGrokBuildLive: Bool { didSet { store(quotaGrokBuildLive, .quotaGrokBuildLive) } }
     var quotaDevin: Bool { didSet { store(quotaDevin, .quotaDevin) } }
-    var quotaAntigravity: Bool { didSet { store(quotaAntigravity, .quotaAntigravity) } }
     var quotaKimi: Bool { didSet { store(quotaKimi, .quotaKimi) } }
-    var quotaGemini: Bool { didSet { store(quotaGemini, .quotaGemini) } }
     var quotaDroid: Bool { didSet { store(quotaDroid, .quotaDroid) } }
     var quotaZcode: Bool { didSet { store(quotaZcode, .quotaZcode) } }
     var quotaZcodeRegion: QuotaRequests.ZaiRegion { didSet { store(quotaZcodeRegion.rawValue, .quotaZcodeRegion) } }
@@ -207,7 +205,7 @@ final class AppSettings {
         sourceLocations = defaults.data(forKey: Key.sourceLocations.rawValue).flatMap(SourceLocations.init(data:))
             ?? Self.legacyLocations(defaults)
         autoCheckUpdates = defaults.object(forKey: Key.autoCheckUpdates.rawValue) as? Bool ?? true
-        networkEnabled = defaults.object(forKey: Key.networkEnabled.rawValue) as? Bool ?? true
+        networkEnabled = defaults.object(forKey: Key.networkEnabled.rawValue) as? Bool ?? false
         syncPrices = defaults.object(forKey: Key.syncPrices.rawValue) as? Bool ?? true
         currency = CurrencyTable.bundled.currencyOrUSD(defaults.string(forKey: Key.currency.rawValue) ?? "").code
         liveUnit = LiveUnit(rawValue: defaults.string(forKey: Key.liveUnit.rawValue) ?? "") ?? .tokens
@@ -219,13 +217,14 @@ final class AppSettings {
         quotaClaudeDesktop = defaults.object(forKey: Key.quotaClaudeDesktop.rawValue) as? Bool ?? true
         quotaClaudeCli = defaults.object(forKey: Key.quotaClaudeCli.rawValue) as? Bool ?? false
         quotaCliInviteDismissed = defaults.string(forKey: Key.quotaCliInvite.rawValue) == Self.inviteDismissed
+        // Purge legacy Antigravity & Gemini quota toggle keys (permanently removed for ToS compliance).
+        defaults.removeObject(forKey: "quotaAntigravity")
+        defaults.removeObject(forKey: "quotaGemini")
         func flag(_ key: Key, _ fallback: Bool) -> Bool { defaults.object(forKey: key.rawValue) as? Bool ?? fallback }
         quotaGrokBuild = flag(.quotaGrokBuild, true)
         quotaGrokBuildLive = flag(.quotaGrokBuildLive, false)
         quotaDevin = flag(.quotaDevin, true)
-        quotaAntigravity = flag(.quotaAntigravity, true)
         quotaKimi = flag(.quotaKimi, true)
-        quotaGemini = flag(.quotaGemini, true)
         quotaDroid = flag(.quotaDroid, true)
         quotaZcode = flag(.quotaZcode, false)
         quotaZcodeRegion = QuotaRequests.ZaiRegion(rawValue: defaults.string(forKey: Key.quotaZcodeRegion.rawValue) ?? "") ?? .global
@@ -316,9 +315,7 @@ final class AppSettings {
         case .claudeCode: quotaClaudeCli
         case .grokBuild: quotaGrokBuild
         case .devin: quotaDevin
-        case .antigravity: quotaAntigravity
         case .kimi: quotaKimi
-        case .gemini: quotaGemini
         case .droid: quotaDroid
         case .zcode: quotaZcode
         case .qoder, .qoderCli: quotaQoder
@@ -371,7 +368,7 @@ final class AppSettings {
         case remoteHosts
         case lan
         case quotaCodex, quotaClaudeDesktop, quotaClaudeCli, quotaCliInvite
-        case quotaGrokBuild, quotaGrokBuildLive, quotaDevin, quotaAntigravity, quotaKimi, quotaGemini, quotaDroid
+        case quotaGrokBuild, quotaGrokBuildLive, quotaDevin, quotaKimi, quotaDroid
         case quotaZcode, quotaZcodeRegion, quotaQoder, quotaWorkBuddy
     }
 }

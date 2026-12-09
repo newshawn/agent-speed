@@ -57,10 +57,6 @@ struct QuotaControllerLiveTests {
         func resetRefusals() {}
     }
 
-    struct NoServers: AntigravityLocating {
-        func servers() -> [AntigravityServer] { [] }
-    }
-
     /// A temporary home, no keychain, no browser, no process listing and a scripted transport.
     /// Counts keychain reads of the ZCode key.
     final class KeyReads: @unchecked Sendable {
@@ -87,7 +83,7 @@ struct QuotaControllerLiveTests {
     static func controller(_ folders: Folders, settings: AppSettings, vendors: Vendors = Vendors(), keys: KeyReads = KeyReads(),
                            browser: CountingBrowser = CountingBrowser()) -> QuotaController {
         let environment = QuotaVendorEnvironment(home: folders.url("home"), variables: [:], transport: vendors, userAgent: "AgentSpeed/test",
-                                                 zcodeKey: { keys.read() }, browser: browser, antigravity: NoServers())
+                                                 zcodeKey: { keys.read() }, browser: browser)
         let controller = QuotaController(settings: settings, store: SpeedStore(), traffic: TrafficStore(),
                                          data: folders.url("data"), claudeSettings: folders.url("claude/settings.json"),
                                          desktopFolder: folders.url("cache"), zcodeKeys: MemoryZcodeKeyStore(),
@@ -167,6 +163,7 @@ struct QuotaControllerLiveTests {
         let vendors = Vendors()
         vendors.reply("https://api.kimi.com/coding/v1/usages", 200, #"{"usages":{"limit_7d":{"used_ratio":0.5}}}"#)
         let settings = Self.settings()
+        settings.networkEnabled = true
         let quota = Self.controller(folders, settings: settings, vendors: vendors)
         quota.activate()
         defer { quota.shutdown() }
@@ -194,6 +191,7 @@ struct QuotaControllerLiveTests {
         vendors.reply("https://api.z.ai/api/monitor/usage/quota/limit", 200, #"{"success":true,"code":200,"data":{"limits":[]}}"#)
         vendors.reply("https://qoder.com/api/v2/me/usages/big_model_credits", 200, #"{"totalQuota":{"quotaSummary":{"usagePercentage":5}}}"#)
         let settings = Self.settings()
+        settings.networkEnabled = true
         settings.quotaZcode = true
         settings.quotaQoder = true
         for source in [SourceKind.kimi, .zcode, .qoder, .qoderCli, .codex, .claudeDesktop] { settings.setEnabled(source, false) }

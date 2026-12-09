@@ -2,8 +2,8 @@ import Foundation
 
 extension QuotaEstimateSpend {
     /// The sources with a quota: only their spend enters the ledger.
-    public static let sources: Set<SourceKind> = [.codex, .claudeCode, .claudeDesktop, .grokBuild, .devin, .antigravity,
-                                                  .kimi, .gemini, .droid, .zcode, .qoder, .qoderCli, .workbuddy]
+    public static let sources: Set<SourceKind> = [.codex, .claudeCode, .claudeDesktop, .grokBuild, .devin,
+                                                  .kimi, .droid, .zcode, .qoder, .qoderCli, .workbuddy]
 
     /// One response as the ledger counts it, with the cost it was priced at; nil for a source without a quota.
     init?(_ record: ResponseRecord, cost: Int64?, models: QuotaModelIds) {

@@ -45,6 +45,34 @@ public final class QuotaEstimator: QuotaSpendSink, @unchecked Sendable {
     private var heartbeat: DispatchSourceTimer?
     public private(set) var latest: QuotaEstimateBuild?
 
+    /// Sources whose network/RPC/OAuth quota collection is permanently disabled; any legacy entries in `estimate.json`
+    /// are purged on load and ignored at ingest so stale Antigravity/Gemini estimates never resurface.
+    static let disabledSources: Set<String> = ["antigravity", "gemini", "geminiCli"]
+
+    static func sanitized(_ store: QuotaEstimateStore, install: String) -> QuotaEstimateStore {
+        var removedAccounts: Set<String> = Set(disabledSources.map {
+            QuotaAccounts.pairKey(salt: QuotaAccounts.salt, install: install, machine: "local", source: $0)
+        })
+        for obs in store.observations where disabledSources.contains(obs.source) {
+            removedAccounts.insert(obs.account)
+        }
+        for key in store.keys where disabledSources.contains(key.source) {
+            removedAccounts.insert(key.key)
+        }
+        let observations = store.observations.filter { !disabledSources.contains($0.source) }
+        let keys = store.keys.filter { !disabledSources.contains($0.source) }
+        let instances = store.instances.filter { instance in
+            if removedAccounts.contains(instance.account) { return false }
+            if case .plan(let vendorPlan, _, _)? = instance.capClass,
+               vendorPlan.hasPrefix("antigravity/") || vendorPlan.hasPrefix("gemini/")
+                || vendorPlan.hasPrefix("geminiCli/") || vendorPlan.hasPrefix("google/") {
+                return false
+            }
+            return true
+        }
+        return QuotaEstimateStore(version: store.version, observations: observations, instances: instances, keys: keys)
+    }
+
     /// `data` is the app's data folder (`<data>/quota/estimate-salt`, `estimate.json`); nil keeps everything in
     /// memory, as does an install id that cannot be written.
     public init(data: URL?, pricing: PriceBook?, clock: @escaping @Sendable () -> Int64 = { Int64((Date().timeIntervalSince1970 * 1000).rounded(.down)) }) {
@@ -60,7 +88,10 @@ public final class QuotaEstimator: QuotaSpendSink, @unchecked Sendable {
             persists = false
         }
         if persists, let data {
-            queue.async { [self] in stored = QuotaEstimateStore.load(data: data) ?? .empty }
+            let installId = self.install
+            queue.async { [self] in
+                stored = QuotaEstimateStore.load(data: data).map { Self.sanitized($0, install: installId) } ?? .empty
+            }
         }
     }
 
@@ -159,6 +190,7 @@ public final class QuotaEstimator: QuotaSpendSink, @unchecked Sendable {
     /// Claude Code's arrives window by window (QUOTAS 5.6).
     public func snapshot(_ snapshot: QuotaSnapshot, host: String? = nil, orgKey: String? = nil,
                          account: String? = nil, plan: String? = nil, tier: String? = nil) {
+        guard !Self.disabledSources.contains(snapshot.source.rawValue) else { return }
         queue.async { [self] in
             let source = QuotaEstimateSource(source: snapshot.source.rawValue, host: host)
             if snapshot.source == .claudeCode {

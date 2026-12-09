@@ -142,8 +142,10 @@ private final class Rig {
     init() {
         let defaults = UserDefaults(suiteName: suite)!
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        let settings = AppSettings(defaults: defaults)
+        settings.networkEnabled = true
         report = ReportController(
-            settings: AppSettings(defaults: defaults), store: SpeedStore(), traffic: TrafficStore(),
+            settings: settings, store: SpeedStore(), traffic: TrafficStore(),
             priceBook: PriceBook(), appData: folder, transport: transport, streamTransport: SilentStreamTransport(),
             version: "1.4.1")
         report.perfWatchHandler = { [weak self] epoch in self?.epochs.append(epoch) }

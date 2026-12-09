@@ -238,20 +238,23 @@ struct AntigravityBlobTests {
     @Test func generationModelFallsBackToDisplayName() {
         #expect(Self.generation(AG.generation([1], responseModel: "gemini-3.1-pro-high", display: "Gemini 3.1 Pro (High)"))
             == .line(AntigravityGeneration(stepIndices: [1], model: "gemini-3.1-pro-high", responseModel: "gemini-3.1-pro-high",
-                                         label: "Gemini 3.1 Pro (High)")))
+                                         label: "Gemini 3.1 Pro (High)", ttftMs: 700, streamingMs: 2000)))
         #expect(Self.generation(AG.generation([5], display: "Gemini 3.1 Pro (High)"))
-            == .line(AntigravityGeneration(stepIndices: [5], model: "Gemini 3.1 Pro (High)", label: "Gemini 3.1 Pro (High)")))
-        #expect(Self.generation(AG.generation([2])) == .line(AntigravityGeneration(stepIndices: [2])))
+            == .line(AntigravityGeneration(stepIndices: [5], model: "Gemini 3.1 Pro (High)", label: "Gemini 3.1 Pro (High)",
+                                         ttftMs: 700, streamingMs: 2000)))
+        #expect(Self.generation(AG.generation([2]))
+            == .line(AntigravityGeneration(stepIndices: [2], ttftMs: 700, streamingMs: 2000)))
         #expect(Self.generation(PB.packed(2, [4])) == .line(AntigravityGeneration(stepIndices: [4])))
         #expect(Self.generation(PB.uint(1, 3) + PB.uint(2, 4)) == .line(AntigravityGeneration(stepIndices: [4])))
         #expect(Self.generation(PB.string(1, "x") + PB.uint(2, 4)) == .malformed)
         let twice = PB.bytes(1, AG.chatModel(responseModel: "first")) + PB.bytes(1, AG.chatModel(display: "second"))
-        #expect(Self.generation(twice) == .line(AntigravityGeneration(model: "second", label: "second")))
+        #expect(Self.generation(twice)
+            == .line(AntigravityGeneration(model: "second", label: "second", ttftMs: 700, streamingMs: 2000)))
     }
 
     @Test func generationStepIndicesArePackedOrUnpacked() {
         #expect(Self.generation(AG.generation([3, 0, 9], packed: false))
-            == .line(AntigravityGeneration(stepIndices: [0, 3, 9])))
+            == .line(AntigravityGeneration(stepIndices: [0, 3, 9], ttftMs: 700, streamingMs: 2000)))
         #expect(Self.generation(PB.packed(2, [1, 2]) + PB.uint(2, 7) + PB.packed(2, [2, 300]) + PB.fixed32(2, 5))
             == .line(AntigravityGeneration(stepIndices: [1, 2, 7, 300])))
     }
@@ -261,7 +264,7 @@ struct AntigravityBlobTests {
         #expect(Self.generation(PB.bytes(1, [0x0F]) + PB.packed(2, [1])) == .malformed)
         #expect(Self.generation(PB.bytes(2, [0x80])) == .malformed)
         #expect(Self.generation(PB.bytes(1, [0x0F]) + PB.bytes(1, AG.chatModel(display: "ok")))
-            == .line(AntigravityGeneration(model: "ok", label: "ok")))
+            == .line(AntigravityGeneration(model: "ok", label: "ok", ttftMs: 700, streamingMs: 2000)))
         #expect(Self.generation(PB.bytes(1, PB.bytes(4, [0x0F]) + PB.string(19, "m")))
             == .line(AntigravityGeneration(model: "m", responseModel: "m")))
     }
@@ -446,7 +449,7 @@ struct AntigravityBlobTests {
                                       AntigravityBlobs.trajectory).compactMap { $0 }
         decoded.generations = try rows("SELECT idx, CASE WHEN typeof(size) = 'integer' AND size <= 1048576 AND "
                                        + "length(data) <= 1048576 THEN data END FROM gen_metadata WHERE idx > -1 "
-                                       + "ORDER BY idx, rowid", column: 1, AntigravityBlobs.generation)
+                                       + "ORDER BY idx, rowid", column: 1) { AntigravityBlobs.generation($0) }
         decoded.executors = try rows("SELECT idx, CASE WHEN length(data) <= 1048576 THEN data END FROM "
                                      + "executor_metadata WHERE idx > -1 ORDER BY idx, rowid", column: 1,
                                      AntigravityBlobs.executor)
@@ -481,10 +484,11 @@ struct AntigravityBlobTests {
             createdMs: AG.ms("09:00:00.000"), project: "star map", cwdPath: "/Users/dev/projects/star map"))])
         #expect(decoded.generations == [
             .line(AntigravityGeneration(stepIndices: [1], model: "gemini-3.1-pro-high", responseModel: "gemini-3.1-pro-high",
-                                         label: "Gemini 3.1 Pro (High)")),
+                                         label: "Gemini 3.1 Pro (High)", ttftMs: 700, streamingMs: 2500)),
             .line(AntigravityGeneration(stepIndices: [3], model: "gemini-3.1-pro-high-exp-b", responseModel: "gemini-3.1-pro-high-exp-b",
-                                         label: "Gemini 3.1 Pro (High)")),
-            .line(AntigravityGeneration(stepIndices: [5], model: "Gemini 3.1 Pro (High)", label: "Gemini 3.1 Pro (High)")),
+                                         label: "Gemini 3.1 Pro (High)", ttftMs: 700, streamingMs: 2500)),
+            .line(AntigravityGeneration(stepIndices: [5], model: "Gemini 3.1 Pro (High)", label: "Gemini 3.1 Pro (High)",
+                                         ttftMs: 700, streamingMs: 2500)),
             nil,
         ])
         #expect(decoded.executors == [.line(AntigravityExecutor(terminationReason: 4, lastStepIdx: 8, model: "gemini-3.1-pro"))])

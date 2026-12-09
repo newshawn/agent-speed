@@ -1,10 +1,11 @@
 import Foundation
 
-/// One read-only connection to an Antigravity conversation database (METRICS 4.8, 5.4). Never writes and never
-/// creates a file: a closed WAL database (header says WAL, no `-wal`) is opened `immutable=1`; otherwise `mode=ro`,
-/// falling back to `immutable=1` only when no `-wal` exists.
+/// One short-lived, strictly read-only connection to an Antigravity conversation database (METRICS 4.8, 5.4).
+/// Never writes, locks, or creates `-shm`/`-wal` sidecars in the source directory: when `-wal` is absent or 0 bytes,
+/// opens directly with `?immutable=1` + `PRAGMA query_only = 1`; when `-wal` is non-empty, opens an O(1) APFS
+/// `clonefile` snapshot inside AgentSpeed's private cache directory and removes it immediately on `close()`/`deinit`.
 ///
-/// Used by one thread at a time; it moves with the reader that owns it.
+/// Used by one thread at a time; never kept open across reads.
 final class AntigravityDatabase: @unchecked Sendable {
     /// Blobs larger than this are never loaded; `gen_metadata` rows embed whole prompts, so a larger one is skimmed.
     static let maxBlobBytes = 1 << 20
@@ -29,15 +30,14 @@ final class AntigravityDatabase: @unchecked Sendable {
 
     let path: String
     let isImmutable: Bool
-    /// A `-wal` existed when the connection opened (a running server).
-    private let openedWithWAL: Bool
     private let openedStat: FileStat
-    private let connection: SQLiteConnection
+    private let snapshot: SQLiteReadOnlySnapshot
+    private var connection: SQLiteConnection { snapshot.connection }
     private let hasStepIndexes: Bool
-    private let stepsStatement: SQLiteStatement?
-    private let generationsStatement: SQLiteStatement?
-    private let executorsStatement: SQLiteStatement?
-    private let trajectoryStatement: SQLiteStatement?
+    private var stepsStatement: SQLiteStatement?
+    private var generationsStatement: SQLiteStatement?
+    private var executorsStatement: SQLiteStatement?
+    private var trajectoryStatement: SQLiteStatement?
 
     private static let stepColumns = "idx, step_type, status, CASE WHEN length(metadata) <= \(maxBlobBytes) THEN metadata END"
     private static let stepColumnsWithRowid = "rowid, \(stepColumns)"
@@ -52,50 +52,56 @@ final class AntigravityDatabase: @unchecked Sendable {
     private init(path: String, stat: FileStat, historyOnly: Bool) throws(OpenError) {
         self.path = path
         openedStat = stat
-        let hasWAL = FileStat.lstat(path + "-wal") != nil
-        var immutable = !hasWAL && Self.headerSaysWAL(path)
-        let opened: SQLiteConnection
-        let columns: Set<String>
-        do {
-            (opened, columns) = try Self.connectAndColumns(path, mode: immutable ? .immutable : .readOnly)
-        } catch where !immutable && FileStat.lstat(path + "-wal") == nil {
-            (opened, columns) = try Self.connectAndColumns(path, mode: .immutable)
-            immutable = true
+        let (opened, columns) = try Self.connectAndColumns(path)
+        guard Self.requiredStepColumns.isSubset(of: columns) else {
+            opened.close()
+            throw .unsupported
         }
-        isImmutable = immutable
-        openedWithWAL = hasWAL
-        connection = opened
-        guard Self.requiredStepColumns.isSubset(of: columns) else { throw .unsupported }
+        isImmutable = opened.isImmutable
+        snapshot = opened
+        let conn = opened.connection
         if historyOnly {
             hasStepIndexes = false
             stepsStatement = nil
             generationsStatement = nil
             executorsStatement = nil
-            trajectoryStatement = try? opened.prepare("""
+            trajectoryStatement = try? conn.prepare("""
                 SELECT CASE WHEN length(data) <= \(Self.maxBlobBytes) THEN data END FROM trajectory_metadata_blob \
                 ORDER BY rowid LIMIT 1
                 """)
             return
         }
-        let stepIndexes = (try? Self.indexes(of: "steps", in: opened)) ?? []
+        let stepIndexes = (try? Self.indexes(of: "steps", in: conn)) ?? []
         hasStepIndexes = stepIndexes.contains("idx_steps_step_type") && stepIndexes.contains("idx_steps_status")
         do {
-            stepsStatement = try opened.prepare("SELECT \(Self.stepColumns) FROM steps WHERE idx > ?1 ORDER BY idx, rowid")
+            stepsStatement = try conn.prepare("SELECT \(Self.stepColumns) FROM steps WHERE idx > ?1 ORDER BY idx, rowid")
         } catch {
+            opened.close()
             throw .unreadable
         }
         // Missing optional tables only mean those rows never exist.
         // Rows larger than one SQLite page are skimmed via incremental blob I/O to avoid overflow page reads.
-        generationsStatement = try? Self.prepareGenerationsStatement(in: opened)
-        executorsStatement = try? opened.prepare("""
+        generationsStatement = try? Self.prepareGenerationsStatement(in: conn)
+        executorsStatement = try? conn.prepare("""
             SELECT idx, CASE WHEN length(data) <= \(Self.maxBlobBytes) THEN data END FROM executor_metadata \
             WHERE idx > ?1 ORDER BY idx, rowid
             """)
-        trajectoryStatement = try? opened.prepare("""
+        trajectoryStatement = try? conn.prepare("""
             SELECT CASE WHEN length(data) <= \(Self.maxBlobBytes) THEN data END FROM trajectory_metadata_blob \
             ORDER BY rowid LIMIT 1
             """)
     }
+
+    /// Finalizes statements, closes the connection, and removes any temporary APFS snapshot directory immediately.
+    func close() {
+        stepsStatement = nil
+        generationsStatement = nil
+        executorsStatement = nil
+        trajectoryStatement = nil
+        snapshot.close()
+    }
+
+    deinit { close() }
 
     private static func prepareGenerationsStatement(in connection: SQLiteConnection) throws -> SQLiteStatement {
         try connection.prepare("""
@@ -106,24 +112,29 @@ final class AntigravityDatabase: @unchecked Sendable {
             """)
     }
 
-    /// Opens, verifies that the file can be queried (a `mode=ro` open of a closed WAL database fails here), and
-    /// returns the columns of `steps` in a single query.
+    /// Opens via `SQLiteReadOnlySnapshot` (immutable when no non-empty `-wal`, else O(1) APFS `clonefile` snapshot),
+    /// verifies that the file can be queried, and returns the columns of `steps` in a single query.
     private static func connectAndColumns(
-        _ path: String,
-        mode: SQLiteConnection.Mode
-    ) throws(OpenError) -> (SQLiteConnection, Set<String>) {
-        let connection: SQLiteConnection
+        _ path: String
+    ) throws(OpenError) -> (SQLiteReadOnlySnapshot, Set<String>) {
+        let snapshot: SQLiteReadOnlySnapshot
         do {
-            connection = try SQLiteConnection(path: path, mode: mode)
+            snapshot = try SQLiteReadOnlySnapshot.open(path: path)
         } catch {
             throw .unreadable
         }
-        guard let columns = try? Self.columns(of: "steps", in: connection) else { throw .unreadable }
+        guard let columns = try? Self.columns(of: "steps", in: snapshot.connection) else {
+            snapshot.close()
+            throw .unreadable
+        }
         if columns.isEmpty {
             // Confirm the database itself is readable (not a corrupt/locked file returning empty pragma).
-            guard (try? connection.execute("SELECT 1 FROM sqlite_master LIMIT 1")) != nil else { throw .unreadable }
+            guard (try? snapshot.connection.execute("SELECT 1 FROM sqlite_master LIMIT 1")) != nil else {
+                snapshot.close()
+                throw .unreadable
+            }
         }
-        return (connection, columns)
+        return (snapshot, columns)
     }
 
     private static func columns(of table: String, in connection: SQLiteConnection) throws -> Set<String> {
@@ -149,12 +160,14 @@ final class AntigravityDatabase: @unchecked Sendable {
         OpencodeDatabase.headerSaysWAL(path)
     }
 
-    /// An immutable connection is valid only while the database file is unchanged and no `-wal` exists. A `mode=ro`
-    /// connection opened beside a `-wal` is stale once that `-wal` is gone: the server exited and checkpointed, and
-    /// keeping the connection would hold its deleted `-shm` and trip the server's next start.
+    static func hasNonEmptyWAL(_ path: String) -> Bool {
+        SQLiteReadOnlySnapshot.hasNonEmptyWAL(path)
+    }
+
+    /// Every connection is point-in-time (either `?immutable=1` or an isolated APFS clone snapshot).
     var isStale: Bool {
-        guard isImmutable else { return openedWithWAL && FileStat.lstat(path + "-wal") == nil }
-        if FileStat.lstat(path + "-wal") != nil { return true }
+        guard isImmutable else { return true }
+        if Self.hasNonEmptyWAL(path) { return true }
         guard let stat = FileStat.lstat(path) else { return true }
         return stat.size != openedStat.size || stat.modifiedNs != openedStat.modifiedNs || stat.identity != openedStat.identity
     }
@@ -162,6 +175,7 @@ final class AntigravityDatabase: @unchecked Sendable {
     /// History-only one-shot read: queries only terminal planner steps (`step_type = 15 AND status NOT IN (1,2,8,9,11)`)
     /// via `idx_steps_step_type`, skips `gen_metadata` when there are no token-bearing planner steps, and lazily reads
     /// `executor_metadata` via header skim + selective blob fetch only for steps not fully covered by `gen_metadata`.
+    /// Retries once if a live WAL checkpoint raced with the APFS snapshot clone.
     static func readHistory(path: String) -> (AntigravityBatch?, FileTailer.ReadResult) {
         var result = FileTailer.ReadResult()
         guard let stat = FileStat.databaseStat(path) else {
@@ -169,24 +183,31 @@ final class AntigravityDatabase: @unchecked Sendable {
             return (nil, result)
         }
         result.stat = stat
-        let database: AntigravityDatabase
-        do {
-            database = try AntigravityDatabase(path: path, stat: stat, historyOnly: true)
-        } catch .unsupported {
-            result.bytesRead = 1
-            return (AntigravityBatch(unsupported: true), result)
-        } catch {
-            result.failed = true
-            return (nil, result)
+        for attempt in 0..<2 {
+            let database: AntigravityDatabase
+            do {
+                database = try AntigravityDatabase(path: path, stat: stat, historyOnly: true)
+            } catch .unsupported {
+                result.bytesRead = 1
+                return (AntigravityBatch(unsupported: true), result)
+            } catch {
+                if attempt == 0, Self.hasNonEmptyWAL(path) { continue }
+                result.failed = true
+                return (nil, result)
+            }
+            defer { database.close() }
+            do {
+                let batch = try database.readForHistory()
+                result.bytesRead = max(1, Int(stat.size))
+                return (batch, result)
+            } catch {
+                if attempt == 0, Self.hasNonEmptyWAL(path) { continue }
+                result.failed = true
+                return (nil, result)
+            }
         }
-        do {
-            let batch = try database.readForHistory()
-            result.bytesRead = max(1, Int(stat.size))
-            return (batch, result)
-        } catch {
-            result.failed = true
-            return (nil, result)
-        }
+        result.failed = true
+        return (nil, result)
     }
 
     /// Reads the rows needed for history analysis in one short read transaction (or directly when immutable).
@@ -234,8 +255,8 @@ final class AntigravityDatabase: @unchecked Sendable {
 
     /// Reads the rows above the cursors plus the current versions of `openSteps`, in one short read transaction.
     func read(after cursors: Cursors, openSteps: Set<Int64>) throws -> AntigravityBatch {
-        try connection.execute("BEGIN")
-        defer { try? connection.execute("COMMIT") }
+        if !isImmutable { try connection.execute("BEGIN") }
+        defer { if !isImmutable { try? connection.execute("COMMIT") } }
         var batch = AntigravityBatch()
         var createdMs: Int64?
         if !cursors.trajectoryFound, let trajectoryStatement {

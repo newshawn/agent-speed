@@ -74,31 +74,13 @@ struct QuotaVendorFixtureTests {
         Self.expectWindows(DevinPlan.windows(rows), item["expected"], "devin")
     }
 
-    // MARK: Antigravity (9.4)
-
-    @Test func antigravitySummaryAndStatus() throws {
-        let summary = try Self.item("antigravity")
-        Self.expectWindows(AntigravitySummary.summaryWindows(try #require(summary["body"])), summary["expected"], "antigravity")
-        let status = try Self.item("antigravityStatus")
-        Self.expectWindows(AntigravitySummary.statusWindows(try #require(status["body"])), status["expected"], "antigravityStatus")
-    }
-
-    // MARK: Kimi, Gemini, Droid, z.ai (9.5–9.8)
+    // MARK: Kimi, Droid, z.ai (9.5–9.8)
 
     @Test func kimiShapes() throws {
         for name in ["kimiCurrent", "kimiLegacy"] {
             let item = try Self.item(name)
             Self.expectWindows(KimiUsage.windows(try #require(item["body"])), item["expected"], name)
         }
-    }
-
-    @Test func geminiProjectAndBuckets() throws {
-        let load = try Self.item("geminiProject")
-        #expect(GeminiQuota.project(try #require(load["body"])) == load["expected"]?.string)
-        #expect(GeminiQuota.project(.object(["cloudaicompanionProject": .string("p-1")])) == "p-1")
-        #expect(GeminiQuota.project(.object([:])) == nil)
-        let item = try Self.item("gemini")
-        Self.expectWindows(GeminiQuota.windows(try #require(item["body"])), item["expected"], "gemini")
     }
 
     @Test func droidEnvFileAndLimits() throws {

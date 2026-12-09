@@ -115,25 +115,6 @@ struct QuotaServiceTests {
         #expect(readings.routes[.kimi]?.snapshot == nil)
     }
 
-    @Test func geminiLearnsItsProjectOncePerToken() async throws {
-        let home = try TempDirectory()
-        try home.write(".gemini/oauth_creds.json", #"{"access_token":"ya29","refresh_token":"x","expiry_date":1900000000000}"#)
-        let transport = ScriptedQuotaTransport()
-        transport.script("https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
-                         .status(200, #"{"cloudaicompanionProject":"proj-9"}"#))
-        transport.script("https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota",
-                         .status(200, #"{"buckets":[{"modelId":"gemini-3-pro","remainingFraction":0.75}]}"#))
-        let service = QuotaVendorService(environment: .test(home: home.url, transport: transport))
-        let readings = await service.refresh(Self.round([.gemini], running: [.gemini]))
-        #expect(readings.routes[.gemini]?.snapshot?.windows.map { $0.label() } == ["Pro 1d"])
-        #expect(transport.urls.map { URL(string: $0)!.lastPathComponent }
-                == ["v1internal:loadCodeAssist", "v1internal:retrieveUserQuota"])
-        #expect(transport.requests.last.flatMap { $0.body.map { String(decoding: $0, as: UTF8.self) } } == #"{"project":"proj-9"}"#)
-        _ = await service.refresh(Self.round([.gemini], at: Self.now + 5 * Self.minute, running: [.gemini]))
-        #expect(transport.urls.count == 3)
-        #expect(transport.urls.last?.hasSuffix("retrieveUserQuota") == true)
-    }
-
     @Test func droidReadsTheEnvironmentThenItsEnvFile() async throws {
         let home = try TempDirectory()
         try home.write(".factory/.env", "OTHER=secret\nexport FACTORY_API_KEY='fk-file'\n")
@@ -188,40 +169,6 @@ struct QuotaServiceTests {
         let refused = QuotaVendorService(environment: .test(home: home.url, transport: transport, zcodeKey: "bad\nkey"))
         readings = await refused.refresh(Self.round([.zcode], running: [.zcode]))
         #expect(transport.requests.count == 1)
-    }
-
-    @Test func antigravityFallsBackToTheStatusCallAndForgetsARefusedToken() async throws {
-        let home = try TempDirectory()
-        let transport = ScriptedQuotaTransport()
-        let base = "/exa.language_server_pb.LanguageServerService/"
-        transport.script("http://127.0.0.1:5000\(base)RetrieveUserQuotaSummary", .failure(.transport("refused")))
-        transport.script("http://127.0.0.1:5001\(base)RetrieveUserQuotaSummary", .status(404, ""))
-        transport.script("http://127.0.0.1:5001\(base)GetUserStatus", .status(200, """
-            {"userStatus":{"cascadeModelConfigData":{"clientModelConfigs":[{"label":"Gemini 3 Pro","quotaInfo":{"remainingFraction":0.6}}]}}}
-            """), .status(403, ""))
-        let server = AntigravityServer(pid: 77, endpoints: [.init(scheme: "http", port: 5000, token: "t"),
-                                                            .init(scheme: "http", port: 5001, token: "t")])
-        let service = QuotaVendorService(environment: .test(home: home.url, transport: transport, antigravity: [server]))
-        var readings = await service.refresh(Self.round([.antigravity]))
-        #expect(readings.routes[.antigravity]?.status == .notRunning)
-        #expect(transport.requests.isEmpty)
-        readings = await service.refresh(Self.round([.antigravity], running: [.antigravity]))
-        #expect(readings.antigravityRuns)
-        #expect(readings.routes[.antigravity]?.snapshot?.windows.map { $0.label() } == ["Gemini 3 Pro 5h"])
-        #expect(readings.routes[.antigravity]?.signedIn == true)
-        #expect(transport.requests.allSatisfy { $0.header("X-Codeium-Csrf-Token") == "t" })
-        #expect(transport.requests.allSatisfy { $0.timeout == 2 })
-        transport.reset()
-        readings = await service.refresh(Self.round([.antigravity], at: Self.now + 5 * Self.minute, running: [.antigravity]))
-        #expect(readings.routes[.antigravity]?.status == .denied(host: "127.0.0.1"))
-        transport.reset()
-        readings = await service.refresh(Self.round([.antigravity], at: Self.now + 25 * Self.minute, running: [.antigravity]))
-        #expect(!transport.requests.isEmpty)
-        #expect(transport.requests.allSatisfy { $0.header("X-Codeium-Csrf-Token") == nil })
-        let idle = QuotaVendorService(environment: .test(home: home.url, transport: transport))
-        readings = await idle.refresh(Self.round([.antigravity], dashboard: true))
-        #expect(readings.routes[.antigravity]?.status == .notRunning)
-        #expect(!readings.antigravityRuns)
     }
 
     @Test func browserSessionsAreReadOnlyWhenARequestIsDue() async throws {

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SQLite3
 
@@ -16,6 +17,10 @@ final class SQLiteConnection {
         /// `immutable=1`: reads the database file alone (no WAL, no locks) and creates nothing. Only valid while
         /// nothing writes the file.
         case immutable
+        /// Strictly for private cloned snapshots inside AgentSpeed's own cache directory: allows SQLite to build
+        /// a local `-shm` WAL-index for uncommitted `-wal` frames while preventing SQL writes (`query_only = 1`)
+        /// and avoiding checkpoint writes back into the CoW-cloned `.db` (`wal_autocheckpoint = 0`).
+        case readOnlySnapshot
         case readWriteCreate
     }
 
@@ -27,6 +32,7 @@ final class SQLiteConnection {
         let flags: Int32 = switch mode {
         case .readOnly: SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
         case .immutable: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX
+        case .readOnlySnapshot: SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX
         case .readWriteCreate: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX
         }
         let name = mode == .immutable ? Self.immutableURI(path) : path
@@ -40,8 +46,16 @@ final class SQLiteConnection {
         handle = db
         sqlite3_busy_timeout(db, busyTimeoutMs)
         sqlite3_extended_result_codes(db, 1)
-        if mode != .readWriteCreate {
+        switch mode {
+        case .readOnly, .immutable:
             try execute("PRAGMA query_only = 1")
+        case .readOnlySnapshot:
+            try execute("PRAGMA wal_autocheckpoint = 0")
+            // Run WAL recovery into the private temp `-shm` before locking down `query_only = 1`.
+            try execute("SELECT 1 FROM sqlite_master LIMIT 1")
+            try execute("PRAGMA query_only = 1")
+        case .readWriteCreate:
+            break
         }
     }
 
@@ -251,5 +265,137 @@ final class SQLiteBlob {
         let code = bytes.withUnsafeMutableBytes { sqlite3_blob_read(blob, $0.baseAddress, Int32(size), Int32(offset)) }
         guard code == SQLITE_OK else { throw SQLiteError(code: code, message: "blob read failed") }
         return bytes
+    }
+}
+
+/// Strictly read-only, zero-interference opener for foreign SQLite databases.
+///
+/// - When no non-empty `-wal` exists (`wal == nil || wal.size == 0`), opens the source file directly with
+///   `?immutable=1` + `PRAGMA query_only = 1` (zero locks, zero `-shm`/`-wal` created or touched).
+/// - When a non-empty `-wal` exists, clones `.db` and `.db-wal` via O(1) APFS `clonefile` (falling back to
+///   `FileManager.copyItem` on `EXDEV`/`ENOTSUP`) into a private per-read UUID directory under
+///   `~/Library/Caches/io.github.zoefix.agentspeed/sqlite-snap/`, opens the clone inside that private directory
+///   so any `-shm` WAL-index lives solely inside AgentSpeed's cache, and removes the private directory on
+///   `close()` / `deinit`. Never opens the original path in `.readOnly` mode while a non-empty WAL exists.
+final class SQLiteReadOnlySnapshot {
+    let connection: SQLiteConnection
+    let isImmutable: Bool
+    private var snapshotDirectory: String?
+
+    static let cacheRoot: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Caches/io.github.zoefix.agentspeed/sqlite-snap", isDirectory: true)
+
+    private static let sweepStaleOnce: Void = {
+        sweepStaleDirectories(in: cacheRoot)
+    }()
+
+    /// True only when `<path>-wal` exists as a regular file with `size > 0`.
+    static func hasNonEmptyWAL(_ path: String) -> Bool {
+        guard let wal = FileStat.lstat(path + "-wal"), wal.isRegularFile else { return false }
+        return wal.size > 0
+    }
+
+    /// Opens `path` without creating, locking, or touching any sidecar file in `path`'s directory.
+    static func open(
+        path: String,
+        busyTimeoutMs: Int32 = SQLiteConnection.defaultBusyTimeoutMs
+    ) throws -> SQLiteReadOnlySnapshot {
+        guard FileStat.lstat(path)?.isRegularFile == true else {
+            throw SQLiteError(code: SQLITE_CANTOPEN, message: "missing")
+        }
+        if hasNonEmptyWAL(path) {
+            if let snapshot = try openClonedSnapshot(path: path, busyTimeoutMs: busyTimeoutMs) {
+                return snapshot
+            }
+            // `-wal` disappeared or shrank to 0 bytes before cloning: safe to open `.immutable`.
+        }
+        let connection = try SQLiteConnection(path: path, mode: .immutable, busyTimeoutMs: busyTimeoutMs)
+        return SQLiteReadOnlySnapshot(connection: connection, isImmutable: true, snapshotDirectory: nil)
+    }
+
+    private init(connection: SQLiteConnection, isImmutable: Bool, snapshotDirectory: String?) {
+        self.connection = connection
+        self.isImmutable = isImmutable
+        self.snapshotDirectory = snapshotDirectory
+    }
+
+    func close() {
+        connection.close()
+        if let dir = snapshotDirectory {
+            snapshotDirectory = nil
+            try? FileManager.default.removeItem(atPath: dir)
+        }
+    }
+
+    deinit { close() }
+
+    private static func openClonedSnapshot(path: String, busyTimeoutMs: Int32) throws -> SQLiteReadOnlySnapshot? {
+        _ = Self.sweepStaleOnce
+        let fm = FileManager.default
+        try fm.createDirectory(at: cacheRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let dir = cacheRoot.appendingPathComponent("\(getpid())-\(UUID().uuidString)", isDirectory: true)
+        guard mkdir(dir.path, 0o700) == 0 else {
+            throw SQLiteError(code: SQLITE_CANTOPEN, message: "cannot create snapshot directory (\(errno))")
+        }
+        func cleanup() { try? fm.removeItem(atPath: dir.path) }
+
+        let clonedDB = dir.appendingPathComponent("db.sqlite").path
+        let clonedWAL = clonedDB + "-wal"
+        do {
+            try cloneOrCopy(from: path, to: clonedDB)
+            let walCloned = try cloneOrCopyOptional(from: path + "-wal", to: clonedWAL)
+            if !walCloned || (FileStat.lstat(clonedWAL)?.size ?? 0) == 0 {
+                cleanup()
+                return nil
+            }
+            _ = chmod(clonedDB, 0o600)
+            _ = chmod(clonedWAL, 0o600)
+            let connection = try SQLiteConnection(path: clonedDB, mode: .readOnlySnapshot, busyTimeoutMs: busyTimeoutMs)
+            return SQLiteReadOnlySnapshot(connection: connection, isImmutable: false, snapshotDirectory: dir.path)
+        } catch {
+            cleanup()
+            throw error
+        }
+    }
+
+    private static func cloneOrCopy(from source: String, to destination: String) throws {
+        if clonefile(source, destination, 0) == 0 { return }
+        let err = errno
+        if err == EXDEV || err == ENOTSUP || err == EOPNOTSUPP {
+            try FileManager.default.copyItem(atPath: source, toPath: destination)
+            return
+        }
+        throw SQLiteError(code: SQLITE_CANTOPEN, message: "clonefile failed (\(err))")
+    }
+
+    /// Returns `false` if `source` vanished before cloning (`ENOENT`).
+    private static func cloneOrCopyOptional(from source: String, to destination: String) throws -> Bool {
+        if clonefile(source, destination, 0) == 0 { return true }
+        let err = errno
+        if err == ENOENT { return false }
+        if err == EXDEV || err == ENOTSUP || err == EOPNOTSUPP {
+            do {
+                try FileManager.default.copyItem(atPath: source, toPath: destination)
+                return true
+            } catch let nsError as NSError where nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoSuchFileError {
+                return false
+            }
+        }
+        throw SQLiteError(code: SQLITE_CANTOPEN, message: "clonefile wal failed (\(err))")
+    }
+
+    /// Removes leftover snapshot directories from previous crashed/exited processes without disturbing live peers.
+    static func sweepStaleDirectories(in root: URL) {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(atPath: root.path) else { return }
+        let selfPid = getpid()
+        for name in entries {
+            let fullPath = root.appendingPathComponent(name).path
+            if let dash = name.firstIndex(of: "-"), let pid = Int32(name[..<dash]), pid > 0 {
+                if pid == selfPid { continue }
+                if kill(pid, 0) == 0 || errno == EPERM { continue }
+            }
+            try? fm.removeItem(atPath: fullPath)
+        }
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 
 /// One quota request (QUOTAS 9.1, NETWORK 9): only the headers its section lists plus the user agent, HTTPS to one
-/// of the hosts of NETWORK 9 (or the loopback language server), redirects refused, a body cap and a timeout. The
+/// of the hosts of NETWORK 9, redirects refused, a body cap and a timeout. The
 /// description never shows a header value: they carry credentials.
 public struct QuotaHTTPRequest: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     public enum Method: String, Sendable {
@@ -11,7 +11,6 @@ public struct QuotaHTTPRequest: Equatable, Sendable, CustomStringConvertible, Cu
 
     public static let maxBytes = 256 << 10
     public static let timeout: TimeInterval = 10
-    public static let loopbackTimeout: TimeInterval = 2
 
     public var method: Method
     public var url: URL
@@ -26,12 +25,9 @@ public struct QuotaHTTPRequest: Equatable, Sendable, CustomStringConvertible, Cu
         self.url = url
         self.headers = headers
         self.body = body
-        let loopback = QuotaHosts.isLoopback(url)
-        timeout = loopback ? Self.loopbackTimeout : Self.timeout
+        timeout = Self.timeout
         maxBytes = Self.maxBytes
     }
-
-    public var isLoopback: Bool { QuotaHosts.isLoopback(url) }
 
     public func header(_ name: String) -> String? {
         headers.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.value
@@ -51,11 +47,10 @@ public struct QuotaHeader: Equatable, Sendable {
     }
 }
 
-/// The hosts of NETWORK 9; nothing else is ever asked, and never Anthropic.
+/// The hosts of NETWORK 9; nothing else is ever asked, and never Anthropic, Google Cloud Code, or loopback.
 public enum QuotaHosts {
     public static let grok = "cli-chat-proxy.grok.com"
     public static let kimi = "api.kimi.com"
-    public static let gemini = "cloudcode-pa.googleapis.com"
     public static let factory = "api.factory.ai"
     public static let zai = "api.z.ai"
     public static let bigmodel = "open.bigmodel.cn"
@@ -64,17 +59,12 @@ public enum QuotaHosts {
     public static let workbuddy = "www.workbuddy.cn"
     public static let loopback = "127.0.0.1"
 
-    public static let remote: Set<String> = [grok, kimi, gemini, factory, zai, bigmodel, qoder, qoderCn, workbuddy]
+    public static let remote: Set<String> = [grok, kimi, factory, zai, bigmodel, qoder, qoderCn, workbuddy]
 
-    static func isLoopback(_ url: URL) -> Bool {
-        url.host(percentEncoded: false) == loopback
-    }
-
-    /// HTTPS on port 443 to a listed host, or HTTP/HTTPS to 127.0.0.1 with a port; no user information.
+    /// HTTPS on port 443 to a listed remote host only; no loopback and no user information.
     public static func permits(_ url: URL?) -> Bool {
         guard let url, let scheme = url.scheme?.lowercased(), let host = url.host(percentEncoded: false)?.lowercased(),
               url.user(percentEncoded: false) == nil, url.password(percentEncoded: false) == nil else { return false }
-        if host == loopback { return (scheme == "http" || scheme == "https") && url.port != nil }
         guard scheme == "https", remote.contains(host) else { return false }
         return url.port.map { $0 == 443 } ?? true
     }

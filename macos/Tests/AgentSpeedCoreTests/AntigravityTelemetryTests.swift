@@ -54,30 +54,30 @@ struct AntigravityTelemetryTests {
 
     @Test func decodesTtftStreamingAndTenBucketBreakdown() throws {
         let chatChildren = [
-            childGroup(name: "1: USER_INPUT", tokens: 1200),
-            childGroup(name: "2: PLANNER_RESPONSE", tokens: 3400),
-            childGroup(name: "3: RUN_COMMAND", tokens: 5600),
-            childGroup(name: "4: CHECKPOINT", tokens: 900),
-            childGroup(name: "5: INVOKE_SUBAGENT", tokens: 400),
+            Self.childGroup(name: "1: USER_INPUT", tokens: 1200),
+            Self.childGroup(name: "2: PLANNER_RESPONSE", tokens: 3400),
+            Self.childGroup(name: "3: RUN_COMMAND", tokens: 5600),
+            Self.childGroup(name: "4: CHECKPOINT", tokens: 900),
+            Self.childGroup(name: "5: INVOKE_SUBAGENT", tokens: 400),
         ]
         let toolChildren = [
-            childGroup(name: "read_file", tokens: 800),
-            childGroup(name: "call_mcp_tool", tokens: 1500),
+            Self.childGroup(name: "read_file", tokens: 800),
+            Self.childGroup(name: "call_mcp_tool", tokens: 1500),
         ]
-        let tokenBreakdown = fieldBytes(1, topGroup(name: "system_prompt", type: 1, tokens: 4000))
-            + fieldBytes(1, topGroup(name: "tools", type: 2, tokens: 2300, children: toolChildren))
-            + fieldBytes(1, topGroup(name: "user_rules", type: 3, tokens: 700))
-            + fieldBytes(1, topGroup(name: "skills", type: 5, tokens: 600))
-            + fieldBytes(1, topGroup(name: "chat_messages", type: 7, tokens: 11_500, children: chatChildren))
-            + fieldVarint(2, 19_100)
-        let ctxMeta = fieldVarint(1, 19_100) + fieldBytes(3, tokenBreakdown) + fieldVarint(4, 1_000_000)
-        let ctxContainer = fieldBytes(10, ctxMeta)
+        let tokenBreakdown = Self.fieldBytes(1, Self.topGroup(name: "system_prompt", type: 1, tokens: 4000))
+            + Self.fieldBytes(1, Self.topGroup(name: "tools", type: 2, tokens: 2300, children: toolChildren))
+            + Self.fieldBytes(1, Self.topGroup(name: "user_rules", type: 3, tokens: 700))
+            + Self.fieldBytes(1, Self.topGroup(name: "skills", type: 5, tokens: 600))
+            + Self.fieldBytes(1, Self.topGroup(name: "chat_messages", type: 7, tokens: 11_500, children: chatChildren))
+            + Self.fieldVarint(2, 19_100)
+        let ctxMeta = Self.fieldVarint(1, 19_100) + Self.fieldBytes(3, tokenBreakdown) + Self.fieldVarint(4, 1_000_000)
+        let ctxContainer = Self.fieldBytes(10, ctxMeta)
 
-        let chatModel = fieldBytes(9, ctxContainer)
-            + fieldBytes(11, duration(seconds: 2, nanos: 350_000_000))
-            + fieldBytes(12, duration(seconds: 11, nanos: 120_000_000))
-            + fieldString(19, "gemini-4-neon")
-        let genBlob = fieldBytes(1, chatModel) + fieldVarint(2, 42)
+        let chatModel = Self.fieldBytes(9, ctxContainer)
+            + Self.fieldBytes(11, Self.duration(seconds: 2, nanos: 350_000_000))
+            + Self.fieldBytes(12, Self.duration(seconds: 11, nanos: 120_000_000))
+            + Self.fieldString(19, "gemini-4-neon")
+        let genBlob = Self.fieldBytes(1, chatModel) + Self.fieldVarint(2, 42)
 
         // Full decode with breakdown enabled
         let full = genBlob.withUnsafeBytes { AntigravityBlobs.generation($0, includeBreakdown: true) }

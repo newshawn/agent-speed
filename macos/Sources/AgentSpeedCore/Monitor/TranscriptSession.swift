@@ -1249,7 +1249,10 @@ final class TranscriptSession {
     private func promoteColdFile(_ path: String, stat: FileStat) -> TrackedFile {
         let cold = coldFiles.removeValue(forKey: path)!
         let start: FileTailer.Start
-        if cold.family.isDatabase || TranscriptReader.isDocument(path) || TranscriptReader.isCompressedStream(path) {
+        if cold.family.isDatabase {
+            // Defer the complete first read of a promoted cold database off the live loop (`WholeFileRead`).
+            start = .end(cold.stat.size)
+        } else if TranscriptReader.isDocument(path) || TranscriptReader.isCompressedStream(path) {
             start = .beginning
         } else if stat.identity == cold.stat.identity && stat.size >= cold.stat.size {
             start = .end(cold.stat.size)

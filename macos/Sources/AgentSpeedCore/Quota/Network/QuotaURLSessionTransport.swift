@@ -1,8 +1,8 @@
 import Foundation
 
 /// The quota requests over URLSession: one ephemeral session per request with no cookie store, cache or stored
-/// credentials; the system proxy for vendors and none for loopback; redirects refused; a self-signed certificate
-/// accepted from 127.0.0.1 alone; `Content-Length` and the stream held to the cap.
+/// credentials; the system proxy for vendors; redirects refused; strict default TLS validation;
+/// `Content-Length` and the stream held to the cap.
 public struct QuotaURLSessionTransport: QuotaHTTPTransport {
     let protocolClasses: [AnyClass]
 
@@ -47,7 +47,6 @@ public struct QuotaURLSessionTransport: QuotaHTTPTransport {
         config.timeoutIntervalForResource = request.timeout
         config.waitsForConnectivity = false
         config.tlsMinimumSupportedProtocolVersion = .TLSv12
-        if request.isLoopback { config.connectionProxyDictionary = [:] }
         if !protocolClasses.isEmpty { config.protocolClasses = protocolClasses }
         return config
     }
@@ -97,11 +96,7 @@ private final class QuotaFetchDelegate: NSObject, URLSessionDataDelegate, @unche
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
-        if request.isLoopback, space.host == QuotaHosts.loopback, let trust = space.serverTrust {
-            completionHandler(.useCredential, URLCredential(trust: trust))
-        } else {
-            completionHandler(.performDefaultHandling, nil)
-        }
+        completionHandler(.performDefaultHandling, nil)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,

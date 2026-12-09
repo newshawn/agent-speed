@@ -15,7 +15,6 @@ extension RelayLineDecoder {
         switch source {
         case "grokBuild": QuotaHosts.grok
         case "kimi": QuotaHosts.kimi
-        case "gemini": QuotaHosts.gemini
         case "droid": QuotaHosts.factory
         default: QuotaHosts.loopback
         }

@@ -23,16 +23,6 @@ struct QuotaRequestTests {
         #expect(kimi.url.absoluteString == "https://api.kimi.com/coding/v1/usages")
         #expect(Self.headers(kimi) == ["Accept: application/json", "Authorization: Bearer k", "User-Agent: \(Self.ua)"])
 
-        let load = QuotaRequests.geminiLoad(token: "t", userAgent: Self.ua)
-        #expect(load.method == .post)
-        #expect(load.url.absoluteString == "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist")
-        #expect(Self.headers(load) == ["Authorization: Bearer t", "Content-Type: application/json", "User-Agent: \(Self.ua)"])
-        #expect(Self.body(load) == #"{"metadata":{"ideType":"GEMINI_CLI","pluginType":"GEMINI"}}"#)
-        let quota = QuotaRequests.geminiQuota(token: "t", project: "proj-\"1", userAgent: Self.ua)
-        #expect(quota.url.absoluteString == "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota")
-        #expect(Self.body(quota) == #"{"project":"proj-\"1"}"#)
-        #expect(Self.body(QuotaRequests.geminiQuota(token: "t", project: nil, userAgent: Self.ua)) == "{}")
-
         let droid = QuotaRequests.droidLimits(key: "fk", userAgent: Self.ua)
         #expect(droid.url.absoluteString == "https://api.factory.ai/api/billing/limits")
         #expect(Self.headers(droid) == ["Accept: application/json", "Authorization: Bearer fk", "User-Agent: \(Self.ua)"])
@@ -58,22 +48,7 @@ struct QuotaRequestTests {
         #expect(Self.headers(workbuddy) == ["Content-Type: application/json", "Cookie: b=2", "User-Agent: \(browserUA)"])
         #expect(Self.body(workbuddy) == "{}")
 
-        let summary = try #require(QuotaRequests.antigravity(.summary, scheme: "https", port: 4242, token: "csrf", userAgent: Self.ua))
-        #expect(summary.method == .post)
-        #expect(summary.url.absoluteString
-                == "https://127.0.0.1:4242/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary")
-        #expect(Self.headers(summary) == ["Connect-Protocol-Version: 1", "Content-Type: application/json",
-                                          "X-Codeium-Csrf-Token: csrf", "User-Agent: \(Self.ua)"])
-        #expect(Self.body(summary) == #"{"forceRefresh":true}"#)
-        #expect(summary.timeout == 2)
-        let status = try #require(QuotaRequests.antigravity(.status, scheme: "http", port: 80, token: nil, userAgent: Self.ua))
-        #expect(status.url.absoluteString == "http://127.0.0.1:80/exa.language_server_pb.LanguageServerService/GetUserStatus")
-        #expect(status.header("X-Codeium-Csrf-Token") == nil)
-        #expect(Self.body(status)
-                == #"{"metadata":{"ideName":"antigravity","extensionName":"antigravity","ideVersion":"unknown","locale":"en"}}"#)
-        #expect(QuotaRequests.antigravity(.summary, scheme: "ftp", port: 1, token: nil, userAgent: Self.ua) == nil)
-
-        for request in [grok, kimi, load, droid, zai, qoder, workbuddy] {
+        for request in [grok, kimi, droid, zai, qoder, workbuddy] {
             #expect(request.timeout == 10)
             #expect(request.maxBytes == 256 << 10)
             #expect(!"\(request)".contains("Bearer"))
@@ -81,11 +56,14 @@ struct QuotaRequestTests {
     }
 
     @Test func onlyTheHostsOfNetwork9() {
-        for url in ["https://api.kimi.com/x", "https://open.bigmodel.cn/x", "http://127.0.0.1:8080/x", "https://127.0.0.1:1/x"] {
+        for url in ["https://api.kimi.com/x", "https://open.bigmodel.cn/x"] {
             #expect(QuotaHosts.permits(URL(string: url)), "\(url)")
         }
         for url in ["http://api.kimi.com/x", "https://claude.ai/api", "https://api.anthropic.com/v1", "https://api.kimi.com:8443/x",
-                    "https://u@api.kimi.com/x", "http://127.0.0.1/x", "http://localhost:80/x", "https://kimi.com/x"] {
+                    "https://u@api.kimi.com/x", "http://127.0.0.1/x", "http://127.0.0.1:8080/x", "https://127.0.0.1:4242/x",
+                    "http://localhost:80/x", "https://kimi.com/x",
+                    "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
+                    "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota"] {
             #expect(!QuotaHosts.permits(URL(string: url)), "\(url)")
         }
     }

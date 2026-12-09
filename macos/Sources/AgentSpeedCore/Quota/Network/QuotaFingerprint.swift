@@ -59,13 +59,6 @@ enum QuotaCredentials {
         return token(data, value: ["access_token"], expiry: "expires_at") { VendorValue.epochMs($0) }
     }
 
-    /// `<home>/.gemini/oauth_creds.json` (`$GEMINI_CLI_HOME`, else `~`): `access_token` with `expiry_date` in ms.
-    static func gemini(home: URL, environment: [String: String]) -> QuotaToken? {
-        let root = folder("GEMINI_CLI_HOME", environment) ?? home
-        guard let data = file(root.appendingPathComponent(".gemini/oauth_creds.json")) else { return nil }
-        return token(data, value: ["access_token"], expiry: "expiry_date") { VendorValue.truncated($0) }
-    }
-
     /// The first entry of `$GROK_HOME/auth.json` (else `~/.grok/auth.json`): its `key`, else `access_token`, with
     /// `expires_at` (ISO 8601).
     static func grok(home: URL, environment: [String: String]) -> QuotaToken? {

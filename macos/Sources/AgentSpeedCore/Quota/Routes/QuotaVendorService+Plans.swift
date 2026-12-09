@@ -5,10 +5,6 @@ struct FetchPlan: Sendable {
     enum Kind: Sendable {
         /// One request; `parse` turns a 2xx JSON body into windows, nil when it is not the expected answer.
         case single(QuotaHTTPRequest, parse: @Sendable (JSONValue, Int64) -> [QuotaWindow]?)
-        /// `loadCodeAssist` (when the token's project is not known yet), then `retrieveUserQuota`.
-        case gemini(token: String, project: String??, userAgent: String)
-        /// The servers' addresses in order, until one answers; else agy's usage report when it may run.
-        case antigravity([AntigravityServer], userAgent: String, report: (any AntigravityReporting)?)
         /// The browser's session, read off the actor (macOS may ask for a keychain item meanwhile), then one request
         /// unless that very session was refused before.
         case browser(reader: any BrowserSessionReading, sites: [String], refused: QuotaFingerprint?, userAgent: String)
@@ -35,8 +31,6 @@ struct FetchResult: Sendable {
     var windows: [QuotaWindow] = []
     var observedMs: Int64?
     var statusCode: Int?
-    var geminiProject: String??
-    var forgetTokens: Set<Int32> = []
 }
 
 extension QuotaVendorService {
@@ -62,12 +56,6 @@ extension QuotaVendorService {
             guard gate(route, round, credential: token.fingerprint, state: &state) else { return nil }
             return FetchPlan(route: route, credential: token.fingerprint, kind: .single(
                 QuotaRequests.kimiUsages(token: token.value, userAgent: ua), parse: { body, _ in KimiUsage.windows(body) }))
-        case .gemini:
-            guard let token = credential(QuotaCredentials.gemini(home: env.home, environment: env.variables), &state) else { return nil }
-            guard !expired(token, now: now, &state) else { return nil }
-            guard gate(route, round, credential: token.fingerprint, state: &state) else { return nil }
-            let known: String?? = state.geminiProject.flatMap { $0.credential == token.fingerprint ? .some($0.project) : nil }
-            return FetchPlan(route: route, credential: token.fingerprint, kind: .gemini(token: token.value, project: known, userAgent: ua))
         case .droid:
             let key = QuotaCredentials.droid(home: env.home, environment: env.variables).map { QuotaToken(value: $0) }
             guard let token = credential(key, &state) else { return nil }
@@ -96,8 +84,6 @@ extension QuotaVendorService {
             let region = round.zaiRegion
             return FetchPlan(route: route, credential: fingerprint, kind: .single(
                 QuotaRequests.zaiLimits(key: key, region: region, userAgent: ua), parse: { body, now in ZaiLimits.windows(body, nowMs: now) }))
-        case .antigravity:
-            return antigravityPlan(round, &state)
         case .qoder, .workbuddy:
             return browserPlan(route, round, &state)
         }
@@ -127,48 +113,6 @@ extension QuotaVendorService {
     /// Printable ASCII only: a credential never breaks a header.
     static func isHeaderSafe(_ value: String) -> Bool {
         !value.isEmpty && value.utf8.count <= 8192 && value.utf8.allSatisfy { (0x21...0x7E).contains($0) || $0 == 0x20 }
-    }
-
-    // MARK: Antigravity (QUOTAS 9.4)
-
-    /// The servers are looked for only when a request could go out: the agent runs (or the dashboard is open), the
-    /// network is on and the last request is old enough. agy's usage report backs them while a user's agy runs or
-    /// the dashboard is open and an agy binary exists; such a round is not stopped by a server's refusal.
-    private func antigravityPlan(_ round: QuotaVendorRound, _ state: inout RouteState) -> FetchPlan? {
-        guard round.networkEnabled else {
-            state.reading.status = .networkOff
-            return nil
-        }
-        guard round.dashboardOpen || round.running.contains(.antigravity) else {
-            antigravityRuns = false
-            state.reading.status = .notRunning
-            return nil
-        }
-        if let last = state.cadence.lastRequestMs {
-            let wait = state.cadence.lastOutcome == .success ? QuotaCadence.intervalMs : QuotaCadence.failureWaitMs
-            if round.nowMs - last < wait { return nil }
-        }
-        let scan = environment.antigravity.scan()
-        var servers = scan.servers
-        antigravityRuns = !servers.isEmpty || scan.agyRuns
-        forgottenTokens.formIntersection(servers.map(\.pid))
-        let reportable = scan.agyRuns || round.dashboardOpen
-        let report = reportable && environment.antigravityReport.available() ? environment.antigravityReport : nil
-        guard !servers.isEmpty || report != nil else {
-            state.reading.status = .notRunning
-            state.reading.signedIn = false
-            return nil
-        }
-        for index in servers.indices where forgottenTokens.contains(servers[index].pid) {
-            for endpoint in servers[index].endpoints.indices { servers[index].endpoints[endpoint].token = nil }
-        }
-        let identity = servers.map { server in
-            "\(server.pid):" + server.endpoints.map { "\($0.scheme)\($0.port)\($0.token ?? "")" }.joined(separator: ",")
-        }.joined(separator: ";") + (report == nil ? "" : ";report")
-        let fingerprint = QuotaFingerprint(identity)
-        guard gate(.antigravity, round, credential: fingerprint, state: &state) else { return nil }
-        return FetchPlan(route: .antigravity, credential: fingerprint,
-                         kind: .antigravity(servers, userAgent: environment.userAgent, report: report))
     }
 
     // MARK: Browser sessions (QUOTAS 9.9, 9.10)
@@ -209,31 +153,6 @@ extension FetchPlan {
                 result.outcome = .failure
             }
             return result
-        case .gemini(let token, let known, let userAgent):
-            var project: String?? = known
-            var learned: String??
-            if project == nil {
-                let load = await Self.ask(QuotaRequests.geminiLoad(token: token, userAgent: userAgent), transport, now: now)
-                guard load.outcome == .success, let body = load.body else {
-                    return FetchResult(route: route, credential: credential, outcome: load.outcome == .denied ? .denied : .failure,
-                                       statusCode: load.status)
-                }
-                project = .some(GeminiQuota.project(body))
-                learned = project
-            }
-            let answer = await Self.ask(QuotaRequests.geminiQuota(token: token, project: project ?? nil, userAgent: userAgent),
-                                        transport, now: now)
-            var result = FetchResult(route: route, credential: credential, outcome: answer.outcome, statusCode: answer.status,
-                                     geminiProject: learned)
-            if answer.outcome == .success, let body = answer.body {
-                result.windows = GeminiQuota.windows(body)
-                result.observedMs = answer.dateMs ?? answer.arrivedMs
-            } else if answer.outcome == .success {
-                result.outcome = .failure
-            }
-            return result
-        case .antigravity(let servers, let userAgent, let report):
-            return await antigravity(servers, userAgent: userAgent, report: report, transport, now: now)
         case .browser(let reader, let sites, let refused, let userAgent):
             return await browser(reader, sites: sites, refused: refused, userAgent: userAgent, transport, now: now)
         }
@@ -270,51 +189,6 @@ extension FetchPlan {
         let plan = FetchPlan(route: route, credential: fingerprint, kind: .single(request, parse: parse))
         var result = await plan.execute(transport, now: now)
         result.site = session.site
-        return result
-    }
-
-    private func antigravity(_ servers: [AntigravityServer], userAgent: String, report: (any AntigravityReporting)?,
-                             _ transport: any QuotaHTTPTransport, now: @Sendable () -> Int64) async -> FetchResult {
-        var result = FetchResult(route: route, credential: credential, outcome: .failure)
-        var denied = false
-        for server in servers {
-            for endpoint in server.endpoints {
-                guard let summary = QuotaRequests.antigravity(.summary, scheme: endpoint.scheme, port: endpoint.port,
-                                                               token: endpoint.token, userAgent: userAgent) else { continue }
-                var answer = await Self.ask(summary, transport, now: now)
-                var call = QuotaRequests.AntigravityCall.summary
-                if answer.status == 404, let status = QuotaRequests.antigravity(.status, scheme: endpoint.scheme, port: endpoint.port,
-                                                                               token: endpoint.token, userAgent: userAgent) {
-                    answer = await Self.ask(status, transport, now: now)
-                    call = .status
-                }
-                result.statusCode = answer.status
-                if answer.outcome == .denied {
-                    denied = true
-                    if endpoint.token != nil { result.forgetTokens.insert(server.pid) }
-                    continue
-                }
-                guard answer.outcome == .success, let body = answer.body else { continue }
-                result.outcome = .success
-                result.windows = call == .summary ? AntigravitySummary.summaryWindows(body) : AntigravitySummary.statusWindows(body)
-                result.observedMs = answer.dateMs ?? answer.arrivedMs
-                return result
-            }
-        }
-        if let report {
-            // No server answered: agy's report decides the round (QUOTAS 9.4).
-            let reported = await withCheckedContinuation { continuation in
-                DispatchQueue.global(qos: .utility).async { continuation.resume(returning: report.report()) }
-            }
-            result.statusCode = nil
-            if let reported {
-                result.outcome = .success
-                result.windows = reported.windows
-                result.observedMs = reported.observedMs
-            }
-            return result
-        }
-        if denied { result.outcome = .denied }
         return result
     }
 

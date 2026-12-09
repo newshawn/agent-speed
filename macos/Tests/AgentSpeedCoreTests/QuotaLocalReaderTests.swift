@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import AgentSpeedCore
 
-/// Sign-in files, Grok's log tail and the Antigravity server rules (QUOTAS 9.2, 9.4–9.7).
+/// Sign-in files and Grok's log tail (QUOTAS 9.2, 9.5–9.7).
 struct QuotaLocalReaderTests {
     @Test func signInFiles() throws {
         let home = try TempDirectory()
@@ -14,12 +14,6 @@ struct QuotaLocalReaderTests {
         #expect(QuotaCredentials.kimi(home: home.url, environment: [:])?.value == "current")
         try home.write("custom/credentials/kimi-code.json", #"{"access_token":"custom"}"#)
         #expect(QuotaCredentials.kimi(home: home.url, environment: ["KIMI_CODE_HOME": home.file("custom").path])?.value == "custom")
-
-        try home.write("g/.gemini/oauth_creds.json", #"{"access_token":"ya29.x","expiry_date":1794338773000}"#)
-        let gemini = QuotaCredentials.gemini(home: home.url, environment: ["GEMINI_CLI_HOME": home.file("g").path])
-        #expect(gemini?.value == "ya29.x")
-        #expect(gemini?.isExpired(nowMs: 1_794_338_773_000) == true)
-        #expect(gemini?.isExpired(nowMs: 1_794_338_772_999) == false)
 
         try home.write(".grok/auth.json", #"{"https://a":{"access_token":"acc","expires_at":"2026-11-10T19:27:00Z"},"https://b":{"key":"k2"}}"#)
         let grok = try #require(QuotaCredentials.grok(home: home.url, environment: [:]))
@@ -52,41 +46,34 @@ struct QuotaLocalReaderTests {
         #expect(GrokLogReader.defaultFile(home: home.url, environment: ["GROK_HOME": "/x"]).path == "/x/logs/unified.jsonl")
     }
 
-    @Test func antigravityServers() throws {
-        let args = ["/Applications/Antigravity.app/Contents/Resources/bin/language_server_macos_arm", "--csrf_token", "c1",
-                    "--extension_server_port=4100", "--extension_server_csrf_token", "e1", "--app_data_dir", "antigravity"]
-        #expect(AntigravityRules.isLanguageServer(executable: args[0], arguments: args))
-        #expect(AntigravityRules.isLanguageServer(executable: "/opt/language_server_linux_x64",
-                                                  arguments: ["x", "--app_data_dir", "/home/u/.antigravity"]))
-        #expect(!AntigravityRules.isLanguageServer(executable: "/opt/windsurf/language_server_macos",
-                                                   arguments: ["x", "--app_data_dir", "/u/.windsurf"]))
-        #expect(!AntigravityRules.isLanguageServer(executable: "/bin/zsh", arguments: ["--app_data_dir", "antigravity"]))
-        let server = AntigravityRules.languageServer(pid: 9, arguments: args, listening: [4100, 4200])
-        #expect(server.endpoints == [.init(scheme: "http", port: 4100, token: "e1"), .init(scheme: "https", port: 4100, token: "c1"),
-                                     .init(scheme: "http", port: 4200, token: "c1"), .init(scheme: "https", port: 4200, token: "c1")])
-        let agy = try #require(AntigravityRules.agy(pid: 10, environment: ["ANTIGRAVITY_CSRF_TOKEN": "a1",
-                                                                          "ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:4300"], listening: []))
-        #expect(agy.endpoints.map(\.port) == [4300, 4300])
-        #expect(agy.endpoints.allSatisfy { $0.token == "a1" })
-        #expect(AntigravityRules.agy(pid: 10, environment: ["ANTIGRAVITY_LS_ADDRESS": "10.0.0.2:4300"], listening: []) == nil)
-        let daemon = try #require(AntigravityRules.daemon(Data(#"{"pid":42,"csrfToken":"d1","httpsPort":4400,"httpPort":4401}"#.utf8)))
-        #expect(daemon.pid == 42)
-        #expect(daemon.endpoints == [.init(scheme: "http", port: 4401, token: "d1"), .init(scheme: "https", port: 4400, token: "d1")])
-        #expect(AntigravityRules.daemon(Data(#"{"pid":0,"httpPort":1}"#.utf8)) == nil)
-    }
-
-    @Test func onlyTheNamedVariablesOfAnAgyEnvironment() {
-        var bytes: [UInt8] = withUnsafeBytes(of: Int32(2).littleEndian, Array.init)
-        bytes += Array("/usr/local/bin/agy".utf8) + [0, 0, 0]
-        bytes += Array("agy".utf8) + [0] + Array("--serve".utf8) + [0]
-        for entry in ["HOME=/Users/me", "SECRET_TOKEN=keep-out", "ANTIGRAVITY_CSRF_TOKEN=tok", "ANTIGRAVITY_LS_ADDRESS=127.0.0.1:1"] {
-            bytes += Array(entry.utf8) + [0]
+    @Test func estimatorSanitizesLegacyAntigravityAndGeminiRecords() throws {
+        let install = "install-test-id"
+        let agyAccount = QuotaAccounts.pairKey(salt: QuotaAccounts.salt, install: install, machine: "local", source: "antigravity")
+        let codexAccount = "codex-acct-1234"
+        let json = """
+        {
+          "version": \(QuotaEstimateConstants.storeVersion),
+          "observations": [
+            {"account":"\(agyAccount)","source":"antigravity","kind":"fiveHour","name":"Gemini","minutes":300,"t":1000,"tLo":1000,"p":20,"R":2000,"plan":null,"tier":null},
+            {"account":"gem-acct","source":"gemini","kind":"other","name":"Pro","minutes":1440,"t":1000,"tLo":1000,"p":10,"R":2000,"plan":null,"tier":null},
+            {"account":"\(codexAccount)","source":"codex","kind":"sevenDay","name":null,"minutes":10080,"t":1000,"tLo":1000,"p":40,"R":2000,"plan":"pro","tier":null}
+          ],
+          "instances": [
+            {"class":["account","\(agyAccount)","fiveHour:Gemini:300"],"account":"\(agyAccount)","R":2000,"lo":1,"hi":2,"pMax":50,"tLast":1000},
+            {"class":["account","gem-acct","other:Pro:1440"],"account":"gem-acct","R":2000,"lo":1,"hi":2,"pMax":50,"tLast":1000},
+            {"class":["plan","openai/pro",null,"sevenDay::10080"],"account":"\(codexAccount)","R":2000,"lo":1,"hi":2,"pMax":50,"tLast":1000}
+          ],
+          "keys": [
+            {"source":"gemini","at":1000,"key":"gem-acct","plan":null,"tier":null},
+            {"source":"codex","at":1000,"key":"\(codexAccount)","plan":"pro","tier":null}
+          ]
         }
-        bytes += [0, 0]
-        let found = bytes.withUnsafeBytes {
-            AntigravityProcessLocator.parseEnvironment($0, names: AntigravityRules.environmentNames)
-        }
-        #expect(found == ["ANTIGRAVITY_CSRF_TOKEN": "tok", "ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:1"])
+        """
+        let store = try #require(QuotaEstimateStore.decode(Data(json.utf8)))
+        let cleaned = QuotaEstimator.sanitized(store, install: install)
+        #expect(cleaned.observations.map(\.source) == ["codex"])
+        #expect(cleaned.instances.map(\.account) == [codexAccount])
+        #expect(cleaned.keys.map(\.source) == ["codex"])
     }
 
     @Test func devinLaunchFolders() {

@@ -69,11 +69,19 @@ struct AgentProcessRules: Sendable {
         return bundleIdentifier().flatMap { Self.workbuddyBundles[$0] }
     }
 
+    private static let antigravityAppBundles = ["/Antigravity.app/", "/Antigravity IDE.app/", "/Gemini.app/"]
+
+    /// `--app_data_dir` (or `--app_data_dir=…`) and an argument containing antigravity, in any case.
+    private static func namesAntigravityAppData(_ arguments: [String]) -> Bool {
+        let flagged = arguments.contains { $0 == "--app_data_dir" || $0.hasPrefix("--app_data_dir=") }
+        return flagged && arguments.contains { $0.lowercased().contains("antigravity") }
+    }
+
     /// A plain `language_server` is Antigravity's only inside one of its apps or with `--app_data_dir` and antigravity.
     func isAntigravityServer(_ executable: String, arguments: [String]) -> Bool {
         let path = platform.normalize(executable)
-        let inApp = AntigravityRules.appBundles.contains { path.contains(platform.isWindows ? $0.lowercased() : $0) }
-        return inApp || AntigravityRules.namesAppData(arguments)
+        let inApp = Self.antigravityAppBundles.contains { path.contains(platform.isWindows ? $0.lowercased() : $0) }
+        return inApp || Self.namesAntigravityAppData(arguments)
     }
 
     func isScriptHost(_ executable: String) -> Bool {

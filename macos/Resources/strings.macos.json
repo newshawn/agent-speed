@@ -1038,23 +1038,47 @@
     "en": "Recent Step Throughput",
     "ja": "直近ステップの出力速度"
   },
-  "inspector.quota.antigravity": {
-    "zh-Hant": "Antigravity 配額池",
-    "zh-Hans": "Antigravity 配额池",
-    "en": "Antigravity Quotas",
-    "ja": "Antigravity クォータ"
+  "inspector.compliance.title": {
+    "zh-Hant": "離線合規與安全審查",
+    "zh-Hans": "离线合规与安全审查",
+    "en": "Offline Compliance & Safety",
+    "ja": "オフライン準拠・安全審査"
+  },
+  "inspector.compliance.badge": {
+    "zh-Hant": "100% 離線唯讀",
+    "zh-Hans": "100% 离线只读",
+    "en": "100% Offline Read-Only",
+    "ja": "100% オフライン読取専用"
+  },
+  "inspector.compliance.subtitle": {
+    "zh-Hant": "零連網 · 零 RPC · 零憑證讀取",
+    "zh-Hans": "零联网 · 零 RPC · 零凭证读取",
+    "en": "Zero network · Zero RPC · Zero credentials",
+    "ja": "通信なし・RPCなし・認証情報アクセスなし"
+  },
+  "inspector.compliance.viewDetails": {
+    "zh-Hant": "檢視詳情",
+    "zh-Hans": "查看详情",
+    "en": "View Details",
+    "ja": "詳細を見る"
+  },
+  "inspector.compliance.quotaBannerTitle": {
+    "zh-Hant": "Antigravity 與 Gemini 配額輪詢已永久停用",
+    "zh-Hans": "Antigravity 与 Gemini 配额轮询已永久禁用",
+    "en": "Antigravity & Gemini Quota Polling Permanently Disabled",
+    "ja": "Antigravity・Gemini のクォータ照会は恒久的に無効化されています"
+  },
+  "inspector.compliance.quotaBannerBody": {
+    "zh-Hant": "為嚴格遵守服務條款，已全面移除 Antigravity 本機 RPC、行程引數／環境變數讀取與 Gemini OAuth 連線查詢。如需檢視 Antigravity 額度，請在終端機手動執行 agy usage。",
+    "zh-Hans": "为严格遵守服务条款，已全面移除 Antigravity 本地 RPC、进程参数/环境变量读取与 Gemini OAuth 联网查询。如需查看 Antigravity 额度，请在终端手动运行 agy usage。",
+    "en": "To strictly comply with Terms of Service, all Antigravity local RPC probing, process/environment inspection, and Gemini OAuth network polling have been permanently removed. Run `agy usage` manually in your terminal to check Antigravity quotas.",
+    "ja": "利用規約を厳守するため、Antigravity のローカル RPC 照会、プロセス引数・環境変数の読み取り、Gemini OAuth 通信はすべて恒久的に削除されました。Antigravity の利用枠はターミナルで agy usage を手動実行してご確認ください。"
   },
   "inspector.quota.allSources": {
-    "zh-Hant": "全來源訂閱配額池",
-    "zh-Hans": "全来源订阅配额池",
-    "en": "Subscription Quota Pools",
-    "ja": "サブスクリプション・クォータ"
-  },
-  "inspector.quota.viewAll": {
-    "zh-Hant": "檢視全部",
-    "zh-Hans": "查看全部",
-    "en": "View All",
-    "ja": "すべて表示"
+    "zh-Hant": "本機訂閱配額池",
+    "zh-Hans": "本地订阅配额池",
+    "en": "Local Subscription Quotas",
+    "ja": "ローカル・サブスクリプション利用枠"
   },
   "inspector.quota.count": {
     "zh-Hant": "%d 個來源",
@@ -1063,10 +1087,10 @@
     "ja": "%d ソース"
   },
   "inspector.quota.empty": {
-    "zh-Hant": "暫無已連線的配額快照（請確認對應客戶端正在執行）",
-    "zh-Hans": "暂无已连接的配额快照（请确认对应客户端正在运行）",
-    "en": "No active quota snapshots yet",
-    "ja": "有効なクォータ情報がありません"
+    "zh-Hant": "暫無其他本機配額快照",
+    "zh-Hans": "暂无其他本地配额快照",
+    "en": "No other local quota snapshots active",
+    "ja": "有効なローカル利用枠スナップショットはありません"
   },
   "inspector.safety.empty": {
     "zh-Hant": "近 24 小時未偵測到 Antigravity 背景安全審查紀錄",

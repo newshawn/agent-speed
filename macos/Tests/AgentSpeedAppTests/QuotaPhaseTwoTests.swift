@@ -37,8 +37,15 @@ struct QuotaPhaseTwoTests {
         let suite = "QuotaPhaseTwoTests.defaults.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
+        // Legacy Antigravity/Gemini quota keys must be purged on init.
+        defaults.set(true, forKey: "quotaAntigravity")
+        defaults.set(true, forKey: "quotaGemini")
         let settings = AppSettings(defaults: defaults)
-        #expect(settings.quotaRoutes == [.grokBuild, .devin, .antigravity, .kimi, .gemini, .droid])
+        #expect(!settings.networkEnabled, "network is off by default for zero-network offline compliance")
+        #expect(defaults.object(forKey: "quotaAntigravity") == nil)
+        #expect(defaults.object(forKey: "quotaGemini") == nil)
+        #expect(settings.quotaRoutes == [.grokBuild, .devin, .kimi, .droid])
+        #expect(!settings.showsQuota(.antigravity) && !settings.showsQuota(.gemini))
         #expect(!settings.quotaGrokBuildLive && !settings.quotaZcode && !settings.quotaQoder && !settings.quotaWorkBuddy)
         #expect(settings.quotaZcodeRegion == .global)
         settings.quotaGrokBuildLive = true
@@ -50,7 +57,7 @@ struct QuotaPhaseTwoTests {
         #expect(reloaded.showsQuota(.qoderCli) && reloaded.showsQuota(.qoder))
         reloaded.quotaGrokBuild = false
         #expect(!reloaded.quotaRoutes.contains(.grokBuildLive))
-        #expect(reloaded.remoteQuotaSwitches.sources == [.codex, .antigravity, .kimi, .gemini, .droid])
+        #expect(reloaded.remoteQuotaSwitches.sources == [.codex, .kimi, .droid])
         #expect(!reloaded.remoteQuotaSwitches.grokLive)
         #expect(defaults.dictionaryRepresentation().keys.allSatisfy { !$0.lowercased().contains("zcodekey") })
     }
@@ -140,8 +147,8 @@ struct QuotaPhaseTwoTests {
         #expect(text(.denied(host: "api.kimi.com"), .kimi) == "api.kimi.com refused the request; trying again once the sign-in changes")
         #expect(text(.noBrowser, .qoder) == "No Qoder sign-in found in your browsers")
         #expect(text(.notRunning, .qoder) == "Qoder is not running")
-        #expect(text(.notRunning, .antigravity) == "Antigravity is not running")
-        #expect(text(.networkOff, .gemini) == "Network is off (About → Network)")
+        #expect(text(.notRunning, .kimi) == "Kimi Code CLI is not running")
+        #expect(text(.networkOff, .droid) == "Network is off (About → Network)")
         #expect(text(.failed, .droid) == "The last request failed; trying again later")
         #expect(text(.ok(Self.now - 60_000), .devin).hasPrefix("Updated "))
         #expect(QuotaRouteStatus.failed.isProblem && !QuotaRouteStatus.notRunning.isProblem)

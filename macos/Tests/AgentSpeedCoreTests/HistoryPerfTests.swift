@@ -12,13 +12,22 @@ struct HistoryPerfTests {
         let (directory, copy) = try HistoryTests.fixtureCopy()
         let report = try HistoryScan.run(configuration: HistoryTests.configuration(fixtures: copy),
                                          timeZone: HistoryTests.utc, pricing: try HistoryTests.fixturePricing())
+        var antigravityLatencySamples = 0
         let actual = report.perf.map { row -> [String: Any] in
-            var object = PerfFixture.record(row.record)
+            var record = row.record
+            if row.source == .antigravity {
+                // macOS decodes native Antigravity TTFT (`firstMs`) into `latencyBins`, whereas the cross-platform
+                // `history-expected.json` fixture does not yet include Antigravity TTFT bins.
+                antigravityLatencySamples += record.latencyBins.reduce(0, +)
+                record.latencyBins = Array(repeating: 0, count: record.latencyBins.count)
+            }
+            var object = PerfFixture.record(record)
             object["day"] = row.day
             object["source"] = row.source.rawValue
             object["model"] = row.model
             return object
         }
+        #expect(antigravityLatencySamples > 0)
         #expect(actual.count == expected.count)
         let differences = PerfFixture.differences(actual, expected)
         #expect(differences.isEmpty, "\(differences.prefix(10))")

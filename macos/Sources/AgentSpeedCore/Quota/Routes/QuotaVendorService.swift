@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// The phase 2 readers (QUOTAS 9): local files when they change (checked every 60 s), the loopback language server,
+/// The phase 2 readers (QUOTAS 9): local files when they change (checked every 60 s),
 /// and the vendor requests with the agents' own sign-ins, the user's ZCode key and the browser's session, each under
 /// the rules of 9.1 and NETWORK 9. Credentials are read right before their request and live only inside it.
 public actor QuotaVendorService {
@@ -19,8 +19,6 @@ public actor QuotaVendorService {
         var reading = QuotaRouteReading()
         /// Browser routes: when the session was last read (they only read it when a request is due).
         var checkedMs: Int64?
-        /// Gemini: the project of the current token, learned once per token.
-        var geminiProject: (credential: QuotaFingerprint, project: String?)?
     }
 
     let environment: QuotaVendorEnvironment
@@ -28,9 +26,6 @@ public actor QuotaVendorService {
     var grokLog: GrokLogReader
     var devin: DevinPlanReader
     var localCheckedMs: Int64?
-    /// Antigravity processes whose token a 401/403 made the reader forget.
-    var forgottenTokens: Set<Int32> = []
-    var antigravityRuns = false
     private var inRound = false
 
     public init(environment: QuotaVendorEnvironment) {
@@ -72,7 +67,7 @@ public actor QuotaVendorService {
     }
 
     public var readings: QuotaVendorReadings {
-        QuotaVendorReadings(routes: states.mapValues(\.reading), antigravityRuns: antigravityRuns)
+        QuotaVendorReadings(routes: states.mapValues(\.reading))
     }
 
     // MARK: Local files (QUOTAS 9.2 log, 9.3)
@@ -139,7 +134,6 @@ public actor QuotaVendorService {
     /// The agent runs, or the dashboard is open.
     func asks(_ route: QuotaRoute, _ round: QuotaVendorRound) -> Bool {
         round.dashboardOpen || !route.agents.isDisjoint(with: round.running)
-            || (route == .antigravity && antigravityRuns)
     }
 
     // MARK: Results
@@ -173,21 +167,17 @@ public actor QuotaVendorService {
             guard state.account == result.credential || state.account == nil else { return }
         }
         state.cadence.record(result.outcome, nowMs: round.nowMs, credential: result.credential)
-        if let project = result.geminiProject { state.geminiProject = (result.credential, project) }
-        forgottenTokens.formUnion(result.forgetTokens)
         let host = state.reading.host ?? result.route.host(region: round.zaiRegion, site: result.site)
         switch result.outcome {
         case .success:
             let observed = result.observedMs ?? round.nowMs
             state.reading.snapshot = QuotaSnapshot(source: result.route.source, observedMs: observed, windows: result.windows)
             state.reading.status = .ok(observed)
-            if result.route == .antigravity { state.reading.signedIn = true }
         case .denied:
             state.reading.status = .denied(host: host)
-            if result.route == .antigravity || result.route.readsBrowser { state.reading.signedIn = false }
+            if result.route.readsBrowser { state.reading.signedIn = false }
         case .failure:
             state.reading.status = .failed
-            if result.route == .antigravity { state.reading.signedIn = false }
         }
         if result.outcome != .success {
             Self.logger.notice("Quota request failed: \(host, privacy: .public) \(result.statusCode.map(String.init) ?? "-", privacy: .public)")

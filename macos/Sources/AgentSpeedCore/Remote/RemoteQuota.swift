@@ -4,7 +4,7 @@ import Foundation
 /// Grok's live request and the host's Claude Code bridge.
 public struct RemoteQuotaConfig: Equatable, Sendable {
     /// The sources a host can read (REMOTE 11); every other key is left out.
-    public static let hostSources: [SourceKind] = [.codex, .claudeCode, .grokBuild, .kimi, .gemini, .droid, .antigravity]
+    public static let hostSources: [SourceKind] = [.codex, .claudeCode, .grokBuild, .kimi, .droid]
 
     public var sources: Set<SourceKind>
     public var network: Bool

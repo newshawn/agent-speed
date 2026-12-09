@@ -3,15 +3,13 @@ import Foundation
 /// The phase 2 readers (QUOTAS 9.1), one per switch: Grok Build's log and its live request share the `grokBuild`
 /// snapshot (the newer wins); Qoder's one account serves both Qoder sources.
 public enum QuotaRoute: String, CaseIterable, Sendable {
-    case grokBuild, grokBuildLive, devin, antigravity, kimi, gemini, droid, zcode, qoder, workbuddy
+    case grokBuild, grokBuildLive, devin, kimi, droid, zcode, qoder, workbuddy
 
     public var source: SourceKind {
         switch self {
         case .grokBuild, .grokBuildLive: .grokBuild
         case .devin: .devin
-        case .antigravity: .antigravity
         case .kimi: .kimi
-        case .gemini: .gemini
         case .droid: .droid
         case .zcode: .zcode
         case .qoder: .qoder
@@ -37,9 +35,8 @@ public enum QuotaRoute: String, CaseIterable, Sendable {
     func host(region: QuotaRequests.ZaiRegion, site: String?) -> String {
         switch self {
         case .grokBuild, .grokBuildLive: QuotaHosts.grok
-        case .devin, .antigravity: QuotaHosts.loopback
+        case .devin: QuotaHosts.loopback
         case .kimi: QuotaHosts.kimi
-        case .gemini: QuotaHosts.gemini
         case .droid: QuotaHosts.factory
         case .zcode: region.host
         case .qoder: site ?? QuotaHosts.qoder
@@ -100,12 +97,9 @@ public struct QuotaRouteReading: Equatable, Sendable {
 /// Every route's reading after a round.
 public struct QuotaVendorReadings: Equatable, Sendable {
     public var routes: [QuotaRoute: QuotaRouteReading] = [:]
-    /// An Antigravity language server runs (QUOTAS 9.4 *Runs*).
-    public var antigravityRuns = false
 
-    public init(routes: [QuotaRoute: QuotaRouteReading] = [:], antigravityRuns: Bool = false) {
+    public init(routes: [QuotaRoute: QuotaRouteReading] = [:]) {
         self.routes = routes
-        self.antigravityRuns = antigravityRuns
     }
 
     /// The source's snapshot: Grok Build's newer of log and live, Qoder's for both Qoder sources.

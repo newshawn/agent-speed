@@ -200,8 +200,10 @@ private struct Rig {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         self.defaults = defaults
         self.folder = folder
+        let settings = AppSettings(defaults: defaults)
+        settings.networkEnabled = true
         report = ReportController(
-            settings: AppSettings(defaults: defaults), store: SpeedStore(), traffic: TrafficStore(),
+            settings: settings, store: SpeedStore(), traffic: TrafficStore(),
             priceBook: PriceBook(), appData: folder, transport: transport, streamTransport: stream, version: "1.4.1")
     }
 
