@@ -12,44 +12,48 @@ struct TodayCostRow: View {
     var body: some View {
         let l10n = model.l10n
         let summary = TodayCostSummary(model: model)
-        HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
-            Image(systemName: "banknote")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.dashboardSecondary)
-                .accessibilityHidden(true)
-            Text(l10n("today.cost"))
-                .font(DashboardFont.note)
-                .foregroundStyle(.dashboardSecondary)
-                .lineLimit(1)
-            Text(l10n("cost.apiEquivalent"))
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-            Spacer(minLength: Spacing.xs)
-            Text(summary.amountText)
-                .font(DashboardFont.rowNumber.weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .contentTransition(.opacity)
-                .animation(Motion.fade, value: model.cost.currency.code)
-            Button {
-                showsInfo.toggle()
-            } label: {
-                Image(systemName: "info.circle")
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
+                Image(systemName: "banknote")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.dashboardSecondary)
-                    .frame(width: 16, height: 16)
-                    .contentShape(Rectangle())
+                    .accessibilityHidden(true)
+                Text(l10n("today.cost"))
+                    .font(DashboardFont.note)
+                    .foregroundStyle(.dashboardSecondary)
+                    .lineLimit(1)
+                Text(l10n("cost.apiEquivalent"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                Spacer(minLength: Spacing.xs)
+                Text(summary.amountText)
+                    .font(DashboardFont.rowNumber.weight(.semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .contentTransition(.opacity)
+                    .animation(Motion.fade, value: model.cost.currency.code)
+                Button {
+                    showsInfo.toggle()
+                } label: {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.dashboardSecondary)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(l10n("cost.apiEquivalent.hint"))
+                .accessibilityLabel(l10n("cost.apiEquivalent"))
+                .popover(isPresented: $showsInfo, arrowEdge: .bottom) {
+                    TodayCostPopover(model: model, summary: summary)
+                }
             }
-            .buttonStyle(.plain)
-            .help(l10n("cost.apiEquivalent.hint"))
-            .accessibilityLabel(l10n("cost.apiEquivalent"))
-            .popover(isPresented: $showsInfo, arrowEdge: .bottom) {
-                TodayCostPopover(model: model, summary: summary)
-            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("\(l10n("today.cost")) (\(l10n("cost.apiEquivalent"))) \(summary.spoken)")
+
+            TodayEfficiencyStrip(model: model)
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(l10n("today.cost")) (\(l10n("cost.apiEquivalent"))) \(summary.spoken)")
     }
 }
 
@@ -150,8 +154,52 @@ struct TodayCostPopover: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
+            let saved = model.snapshot.todayCacheSavingsMicroUsd
+            if saved > 0 {
+                Notice(text: l10n("telemetry.cache.savedNotice", cost.amountText(microUsd: saved)), symbol: "bolt.shield")
+            }
         }
         .padding(Spacing.m)
         .frame(width: 280, alignment: .leading)
+    }
+}
+
+/// Compact one-line summary under Today's Cost showing prompt cache hit rate / savings and mean TTFT when available.
+private struct TodayEfficiencyStrip: View {
+    let model: AppModel
+
+    var body: some View {
+        let l10n = model.l10n
+        let eff = model.snapshot.todayCacheEfficiency
+        let ttft = model.snapshot.todayAverageTtftMs
+        let hasCache = eff.hitRate != nil
+        if hasCache || ttft != nil {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
+                if let rate = eff.hitRate {
+                    let pct = Int((rate * 100).rounded())
+                    Image(systemName: "bolt.shield")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.dashboardSecondary)
+                        .accessibilityHidden(true)
+                    Text(l10n("telemetry.dashboard.cacheHit", "\(pct)%"))
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.dashboardSecondary)
+                        .lineLimit(1)
+                    if eff.savedMicroUsd > 0 {
+                        Text("· " + l10n("telemetry.cache.savedShort", model.cost.amountText(microUsd: eff.savedMicroUsd)))
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.primary.opacity(0.85))
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: Spacing.xs)
+                if let ttft {
+                    Text("TTFT " + BoardTelemetryContent.formatLatency(ttft))
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.dashboardSecondary)
+                        .lineLimit(1)
+                }
+            }
+        }
     }
 }

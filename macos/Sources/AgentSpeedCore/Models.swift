@@ -147,6 +147,10 @@ public struct AgentStatus: Identifiable, Equatable, Sendable {
     /// The result time of its newest tool result when that result, read live, failed right after its previous result
     /// failed too (CHARACTERS 5, Behavior, `trouble`); nil otherwise.
     public var repeatFailureAt: Date?
+    /// Latest known context window snapshot (Antigravity carries full 10-bucket breakdown while active).
+    public var context: ContextSnapshot?
+    /// Most recent observed time-to-first-token in milliseconds.
+    public var latestTtftMs: Int64?
 
     public init(
         id: String,
@@ -358,6 +362,15 @@ public struct SpeedSnapshot: Equatable, Sendable {
     public var hostSources: [HostSourceStatus] = []
     /// The newest Codex account limits read from this computer's rollouts (QUOTAS 3); display only.
     public var codexQuota: QuotaSnapshot?
+    /// Today's prompt cache API-equivalent savings in micro-USD.
+    public var todayCacheSavingsMicroUsd: Int64 = 0
+    /// Today's mean time-to-first-token in milliseconds across responses reporting `firstMs`.
+    public var todayAverageTtftMs: Int64?
+
+    /// Today's aggregated prompt cache efficiency.
+    public var todayCacheEfficiency: CacheEfficiency {
+        CacheEfficiency(totalInput: today.input, cachedInput: today.cachedInput, savedMicroUsd: todayCacheSavingsMicroUsd)
+    }
 
     public init(
         timestamp: Date,

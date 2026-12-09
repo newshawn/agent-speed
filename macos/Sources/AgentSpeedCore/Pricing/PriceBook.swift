@@ -156,6 +156,16 @@ public final class PriceBook: Sendable {
         return current.cost(model: model, provider: provider, usage: usage, endMs: endMs, fast: fast)
     }
 
+    /// Prompt cache savings in micro-USD for a response on local date `day`.
+    public func cacheSavings(of record: ResponseRecord, day: String) -> Int64? {
+        guard record.usage.cachedInput > 0 else { return 0 }
+        let version = version(forDay: day)
+        let (bound, current) = state.withLock { ($0.tables[version]!, $0.tables[$0.current]!) }
+        if let saved = bound.cacheSavings(of: record) { return saved }
+        guard version != current.version else { return nil }
+        return current.cacheSavings(of: record)
+    }
+
     /// Bindings made since the last call, for the history store.
     public func takeNewBindings() -> [String: Int] {
         state.withLock { state in

@@ -197,6 +197,24 @@ public struct PriceTable: Sendable {
     public func cost(of record: ResponseRecord) -> Int64? {
         cost(model: record.model, provider: record.provider, usage: record.usage, endMs: record.endMs, fast: record.fast)
     }
+
+    /// Integer micro-USD saved by prompt cache reads on one response, or nil when its price is unknown.
+    public func cacheSavings(model: String?, provider: String?, usage: TokenUsage, endMs: Int64?, fast: Bool) -> Int64? {
+        guard usage.cachedInput > 0 else { return 0 }
+        switch resolver.resolve(model: model, provider: provider) {
+        case .free:
+            return 0
+        case .unknown:
+            return nil
+        case .priced(let index, let fastByName):
+            guard let pricing = models[index].pricing(endMs: endMs, fast: fastByName || fast) else { return nil }
+            return ResponseCost.microUsd(ResponseCost.cacheSavingsPicoUsd(usage: usage, pricing: pricing))
+        }
+    }
+
+    public func cacheSavings(of record: ResponseRecord) -> Int64? {
+        cacheSavings(model: record.model, provider: record.provider, usage: record.usage, endMs: record.endMs, fast: record.fast)
+    }
 }
 
 /// UTC calendar facts of an instant, from integer arithmetic.

@@ -42,4 +42,12 @@ public enum ResponseCost {
     public static func microUsd(_ pico: Int64) -> Int64 {
         (pico + 500_000) / 1_000_000
     }
+
+    /// Exact pico-USD saved by prompt cache hits vs paying full input price for those cached tokens.
+    public static func cacheSavingsPicoUsd(usage: TokenUsage, pricing: TieredPrices) -> Int64 {
+        let (prices, _) = pricing.select(inputTokens: Int64(usage.input))
+        let classes = Classes(usage)
+        guard classes.cacheRead > 0, prices.input > prices.cachedInput else { return 0 }
+        return classes.cacheRead * (prices.input - prices.cachedInput)
+    }
 }

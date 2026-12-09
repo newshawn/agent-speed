@@ -222,7 +222,7 @@ final class AntigravityDatabase: @unchecked Sendable {
         }
         guard hasTokenStep else { return batch }
 
-        try readGenerations(after: -1, into: &batch)
+        try readGenerations(after: -1, into: &batch, includeLatestBreakdown: false)
         let uncovered = Self.uncoveredPlannerSteps(
             steps: batch.steps, generations: batch.generations, createdMs: createdMs, includeOpen: false
         )
@@ -248,7 +248,7 @@ final class AntigravityDatabase: @unchecked Sendable {
         }
         if cursors == .complete, hasStepIndexes {
             let maxStepIdx = try readInitialIndexedSteps(createdMs: createdMs, into: &batch)
-            try readGenerations(after: cursors.generations, into: &batch)
+            try readGenerations(after: cursors.generations, into: &batch, includeLatestBreakdown: true)
             let uncovered = Self.uncoveredPlannerSteps(
                 steps: batch.steps, generations: batch.generations, createdMs: createdMs, includeOpen: true
             )
@@ -257,7 +257,7 @@ final class AntigravityDatabase: @unchecked Sendable {
             )
             return batch
         }
-        try readGenerations(after: cursors.generations, into: &batch)
+        try readGenerations(after: cursors.generations, into: &batch, includeLatestBreakdown: true)
         if let executorsStatement {
             executorsStatement.bind(1, cursors.executors)
             try executorsStatement.forEachRow { row in
@@ -282,19 +282,29 @@ final class AntigravityDatabase: @unchecked Sendable {
         return batch
     }
 
-    private func readGenerations(after cursor: Int64, into batch: inout AntigravityBatch) throws {
+    private func readGenerations(after cursor: Int64, into batch: inout AntigravityBatch, includeLatestBreakdown: Bool) throws {
         guard let statement = generationsStatement ?? (try? Self.prepareGenerationsStatement(in: connection)) else { return }
+        var maxIdx: Int64?
+        if includeLatestBreakdown,
+           let maxStmt = try? connection.prepare("SELECT MAX(idx) FROM gen_metadata WHERE idx > ?1") {
+            maxStmt.bind(1, cursor)
+            try? maxStmt.forEachRow { row in
+                if !row.isNull(0) { maxIdx = row.int64(0) }
+            }
+        }
         statement.bind(1, cursor)
         try statement.forEachRow { row in
+            let idx = row.int64(0)
+            let wantBreakdown = includeLatestBreakdown && maxIdx == idx
             let length = row.isNull(3) ? 0 : Int(row.int64(3))
             let value: LineExtraction<AntigravityGeneration>? = if !row.isNull(2) {
-                row.withBlob(2) { AntigravityBlobs.generation($0) }
+                row.withBlob(2) { AntigravityBlobs.generation($0, includeBreakdown: wantBreakdown) }
             } else if length > 0, length <= AntigravityBlobs.maxSkimBytes {
-                skimGeneration(rowid: row.int64(1), length: length)
+                skimGeneration(rowid: row.int64(1), length: length, includeBreakdown: wantBreakdown)
             } else {
                 nil
             }
-            batch.generations.append(AntigravityIndexedRow(idx: row.int64(0), value: value))
+            batch.generations.append(AntigravityIndexedRow(idx: idx, value: value))
         }
     }
 
@@ -554,10 +564,10 @@ final class AntigravityDatabase: @unchecked Sendable {
     }
 
     /// A `gen_metadata` row too large to load, read through incremental blob I/O (METRICS 4.8).
-    private func skimGeneration(rowid: Int64, length: Int) -> LineExtraction<AntigravityGeneration> {
+    private func skimGeneration(rowid: Int64, length: Int, includeBreakdown: Bool = false) -> LineExtraction<AntigravityGeneration> {
         guard let blob = try? SQLiteBlob(connection, table: "gen_metadata", column: "data", rowid: rowid),
               blob.count == length else { return .malformed }
-        return AntigravityBlobs.skimGeneration(length: length) { try blob.read($0, $1) }
+        return AntigravityBlobs.skimGeneration(length: length, includeBreakdown: includeBreakdown) { try blob.read($0, $1) }
     }
 
     private static func step(_ row: SQLiteStatement, offset: Int32 = 0) -> AntigravityStepRow {

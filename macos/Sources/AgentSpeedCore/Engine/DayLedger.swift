@@ -25,6 +25,11 @@ struct DayLedger: Sendable {
     private(set) var cost = CostTally()
     private(set) var costBySource: [SourceKind: CostTally] = [:]
     private(set) var costByModel: [SourceKind: [String: CostTally]] = [:]
+    /// Today's prompt cache savings in micro-USD.
+    private(set) var cacheSavingsMicroUsd: Int64 = 0
+    /// Today's measured TTFT accumulator (ms).
+    private var ttftSumMs: Int64 = 0
+    private var ttftCount: Int = 0
     /// Requests of today's responses without a known cost, per source and fact (METRICS 9.10 *Live*).
     private(set) var unpricedFacts: [SourceKind: [UnpricedFactKey: Int]] = [:]
     /// Today's totals and cost per (host, source) cell (DESIGN 13).
@@ -63,6 +68,12 @@ struct DayLedger: Sendable {
         return Double(validOutput) / (Double(validDurationMs) / 1000)
     }
 
+    /// Mean time-to-first-token (ms) over today's responses that reported `firstMs`.
+    var averageTtftMs: Int64? {
+        guard ttftCount > 0, ttftSumMs >= 0 else { return nil }
+        return ttftSumMs / Int64(ttftCount)
+    }
+
     /// Replaces the contribution of `old` (if any) with `new` (if any).
     mutating func replace(_ old: ResponseRecord?, with new: ResponseRecord?) {
         if let old { apply(old, sign: -1) }
@@ -78,6 +89,13 @@ struct DayLedger: Sendable {
         cells[cell, default: CellDay()].apply(record, sign: sign)
         if cells[cell]?.isEmpty == true { cells[cell] = nil }
         cost.add(record.costMicroUsd, sign: sign, requestCount: record.requestCount)
+        if let saved = record.cacheSavingsMicroUsd {
+            cacheSavingsMicroUsd = max(0, cacheSavingsMicroUsd + Int64(sign) * saved)
+        }
+        if record.isFinal, let ttft = record.ttftMs {
+            ttftSumMs = max(0, ttftSumMs + Int64(sign) * ttft)
+            ttftCount = max(0, ttftCount + sign)
+        }
         costBySource[record.source, default: CostTally()].add(record.costMicroUsd, sign: sign, requestCount: record.requestCount)
         let model = record.model ?? ""
         costByModel[record.source, default: [:]][model, default: CostTally()].add(record.costMicroUsd, sign: sign, requestCount: record.requestCount)

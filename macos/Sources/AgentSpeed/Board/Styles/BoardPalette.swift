@@ -11,8 +11,8 @@ struct BoardPalette {
 
     var ink: RGBColor {
         switch (style, dark) {
-        case (.glass, true): RGBColor(red: 244 / 255, green: 246 / 255, blue: 252 / 255, alpha: 0.96)
-        case (.glass, false): RGBColor(red: 17 / 255, green: 20 / 255, blue: 30 / 255, alpha: 0.94)
+        case (.glass, true), (.telemetry, true): RGBColor(red: 244 / 255, green: 246 / 255, blue: 252 / 255, alpha: 0.96)
+        case (.glass, false), (.telemetry, false): RGBColor(red: 17 / 255, green: 20 / 255, blue: 30 / 255, alpha: 0.94)
         case (.timing, true): RGBColor(hex: 0xF5F7FB)
         case (.timing, false): RGBColor(hex: 0x0E1118)
         case (.neon, true): RGBColor(hex: 0xF3F6FF)
@@ -27,8 +27,8 @@ struct BoardPalette {
 
     private var inkBase: RGBColor {
         switch (style, dark) {
-        case (.glass, true): RGBColor(red: 226 / 255, green: 230 / 255, blue: 242 / 255)
-        case (.glass, false): RGBColor(red: 30 / 255, green: 36 / 255, blue: 52 / 255)
+        case (.glass, true), (.telemetry, true): RGBColor(red: 226 / 255, green: 230 / 255, blue: 242 / 255)
+        case (.glass, false), (.telemetry, false): RGBColor(red: 30 / 255, green: 36 / 255, blue: 52 / 255)
         case (.timing, true): RGBColor(red: 232 / 255, green: 236 / 255, blue: 245 / 255)
         case (.timing, false): RGBColor(red: 14 / 255, green: 17 / 255, blue: 24 / 255)
         case (.neon, true): RGBColor(red: 214 / 255, green: 224 / 255, blue: 1)
@@ -40,8 +40,8 @@ struct BoardPalette {
     var line: RGBColor {
         if highContrast { return inkBase.opacity(0.5) }
         switch (style, dark) {
-        case (.glass, true): return RGBColor.white.opacity(0.08)
-        case (.glass, false): return RGBColor.black.opacity(0.07)
+        case (.glass, true), (.telemetry, true): return RGBColor.white.opacity(0.08)
+        case (.glass, false), (.telemetry, false): return RGBColor.black.opacity(0.07)
         case (.timing, _): return (dark ? RGBColor.white : RGBColor.black).opacity(0.06)
         case (.neon, true): return RGBColor(red: 140 / 255, green: 170 / 255, blue: 1, alpha: 0.10)
         case (.neon, false): return RGBColor(red: 20 / 255, green: 30 / 255, blue: 80 / 255, alpha: 0.08)
@@ -51,8 +51,8 @@ struct BoardPalette {
     /// Faint fills: hovered rows, chips.
     var fill: RGBColor {
         switch (style, dark) {
-        case (.glass, true): RGBColor.white.opacity(0.055)
-        case (.glass, false): RGBColor.black.opacity(0.045)
+        case (.glass, true), (.telemetry, true): RGBColor.white.opacity(0.055)
+        case (.glass, false), (.telemetry, false): RGBColor.black.opacity(0.045)
         case (.timing, true): RGBColor.white.opacity(0.05)
         case (.timing, false): RGBColor.black.opacity(0.045)
         case (.neon, true): RGBColor(red: 140 / 255, green: 170 / 255, blue: 1, alpha: 0.07)
@@ -77,8 +77,8 @@ struct BoardPalette {
     var line2: RGBColor {
         if highContrast { return ink3 }
         switch (style, dark) {
-        case (.glass, true): return RGBColor.white.opacity(0.14)
-        case (.glass, false): return RGBColor.black.opacity(0.11)
+        case (.glass, true), (.telemetry, true): return RGBColor.white.opacity(0.14)
+        case (.glass, false), (.telemetry, false): return RGBColor.black.opacity(0.11)
         case (.neon, true): return RGBColor(red: 140 / 255, green: 170 / 255, blue: 1, alpha: 0.16)
         case (.neon, false): return RGBColor(red: 20 / 255, green: 30 / 255, blue: 80 / 255, alpha: 0.12)
         default: return (dark ? RGBColor.white : RGBColor.black).opacity(0.1)

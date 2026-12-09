@@ -611,5 +611,305 @@
     "zh-Hans": "在“设置 → API → 局域网”开启后，Agent Speed 会让局域网内的设备读取实时速度，并把速度发送到你添加的设备。",
     "en": "When you turn it on in Settings → API → Local Network, Agent Speed lets devices on your network read the live speed and sends it to devices you add.",
     "ja": "「設定 → API → ローカルネットワーク」でオンにすると、Agent Speed はネットワーク内のデバイスにライブ速度を読み取らせ、追加したデバイスへ送信します。"
+  },
+  "boards.style.telemetry": {
+    "zh-Hant": "診斷看板",
+    "zh-Hans": "诊断看板",
+    "en": "Telemetry",
+    "ja": "診断ボード"
+  },
+  "telemetry.kpi.ttft": {
+    "zh-Hant": "首字延遲",
+    "zh-Hans": "首字延迟",
+    "en": "TTFT",
+    "ja": "初回応答"
+  },
+  "telemetry.kpi.cache": {
+    "zh-Hant": "快取命中",
+    "zh-Hans": "缓存命中",
+    "en": "Cache Hit",
+    "ja": "キャッシュ"
+  },
+  "telemetry.kpi.context": {
+    "zh-Hant": "上下文",
+    "zh-Hans": "上下文",
+    "en": "Context",
+    "ja": "コンテキスト"
+  },
+  "telemetry.ttft.avg": {
+    "zh-Hant": "均 %@",
+    "zh-Hans": "均 %@",
+    "en": "avg %@",
+    "ja": "平均 %@"
+  },
+  "telemetry.todayAvg": {
+    "zh-Hant": "今日均值",
+    "zh-Hans": "今日均值",
+    "en": "today avg",
+    "ja": "今日平均"
+  },
+  "telemetry.noSample": {
+    "zh-Hant": "暫無樣本",
+    "zh-Hans": "暂无样本",
+    "en": "no sample",
+    "ja": "データなし"
+  },
+  "telemetry.cache.savedShort": {
+    "zh-Hant": "省 %@",
+    "zh-Hans": "省 %@",
+    "en": "save %@",
+    "ja": "節約 %@"
+  },
+  "telemetry.today": {
+    "zh-Hant": "今日",
+    "zh-Hans": "今日",
+    "en": "today",
+    "ja": "今日"
+  },
+  "telemetry.context.used": {
+    "zh-Hant": "已用 Token",
+    "zh-Hans": "已用 Token",
+    "en": "tokens used",
+    "ja": "使用済み"
+  },
+  "telemetry.context.idle": {
+    "zh-Hant": "等待工作階段",
+    "zh-Hans": "等待会话",
+    "en": "idle",
+    "ja": "待機中"
+  },
+  "telemetry.breakdown.title": {
+    "zh-Hant": "上下文構成",
+    "zh-Hans": "上下文构成",
+    "en": "Context Composition",
+    "ja": "コンテキスト構成"
+  },
+  "telemetry.breakdown.empty": {
+    "zh-Hant": "尚無資料",
+    "zh-Hans": "暂无数据",
+    "en": "no data",
+    "ja": "データなし"
+  },
+  "telemetry.breakdown.waiting": {
+    "zh-Hant": "開啟對話後自動顯示上下文構成",
+    "zh-Hans": "发起对话后自动显示上下文构成",
+    "en": "Waiting for an active session",
+    "ja": "アクティブなセッションを待機中"
+  },
+  "telemetry.breakdown.unavailable": {
+    "zh-Hant": "目前來源僅提供總量佔比",
+    "zh-Hans": "当前来源仅提供总量占比",
+    "en": "Breakdown available for active Antigravity turns",
+    "ja": "内訳はアクティブな Antigravity のみ対応"
+  },
+  "telemetry.bucket.systemPrompt": {
+    "zh-Hant": "系統提示",
+    "zh-Hans": "系统提示",
+    "en": "System",
+    "ja": "システム"
+  },
+  "telemetry.bucket.systemTools": {
+    "zh-Hant": "內建工具",
+    "zh-Hans": "内置工具",
+    "en": "Tools",
+    "ja": "標準ツール"
+  },
+  "telemetry.bucket.mcpTools": {
+    "zh-Hant": "MCP 工具",
+    "zh-Hans": "MCP 工具",
+    "en": "MCP",
+    "ja": "MCP"
+  },
+  "telemetry.bucket.skills": {
+    "zh-Hant": "Skill 技能",
+    "zh-Hans": "Skill 技能",
+    "en": "Skills",
+    "ja": "スキル"
+  },
+  "telemetry.bucket.userRules": {
+    "zh-Hant": "使用者規則",
+    "zh-Hans": "用户规则",
+    "en": "Rules",
+    "ja": "ルール"
+  },
+  "telemetry.bucket.userMessages": {
+    "zh-Hant": "使用者訊息",
+    "zh-Hans": "用户消息",
+    "en": "User",
+    "ja": "ユーザー"
+  },
+  "telemetry.bucket.assistantReplies": {
+    "zh-Hant": "模型回覆",
+    "zh-Hans": "模型回复",
+    "en": "Assistant",
+    "ja": "応答"
+  },
+  "telemetry.bucket.toolResults": {
+    "zh-Hant": "工具結果",
+    "zh-Hans": "工具结果",
+    "en": "Tool Output",
+    "ja": "ツール結果"
+  },
+  "telemetry.bucket.subagentNotices": {
+    "zh-Hant": "子代理通知",
+    "zh-Hans": "子代理通知",
+    "en": "Subagents",
+    "ja": "サブエージェント"
+  },
+  "telemetry.bucket.compactionSummary": {
+    "zh-Hant": "壓縮摘要",
+    "zh-Hans": "压缩摘要",
+    "en": "Summary",
+    "ja": "圧縮要約"
+  },
+  "dashboard.cacheHit": {
+    "zh-Hant": "快取命中 %@",
+    "zh-Hans": "缓存命中 %@",
+    "en": "Cache %@",
+    "ja": "キャッシュ %@"
+  },
+  "dashboard.cacheSaved": {
+    "zh-Hant": "省 %@",
+    "zh-Hans": "省 %@",
+    "en": "saved %@",
+    "ja": "節約 %@"
+  },
+  "dashboard.avgTtft": {
+    "zh-Hant": "均首字 %@",
+    "zh-Hans": "均首字 %@",
+    "en": "TTFT %@",
+    "ja": "初回 %@"
+  },
+  "history.heatmap.title": {
+    "zh-Hant": "活動熱力圖",
+    "zh-Hans": "活动热力图",
+    "en": "Activity Heatmap",
+    "ja": "アクティビティ・ヒートマップ"
+  },
+  "history.heatmap.less": {
+    "zh-Hant": "少",
+    "zh-Hans": "少",
+    "en": "Less",
+    "ja": "少"
+  },
+  "history.heatmap.more": {
+    "zh-Hant": "多",
+    "zh-Hans": "多",
+    "en": "More",
+    "ja": "多"
+  },
+  "history.heatmap.noActivity": {
+    "zh-Hant": "無活動",
+    "zh-Hans": "无活动",
+    "en": "No activity",
+    "ja": "アクティビティなし"
+  },
+  "history.ranking.title": {
+    "zh-Hant": "用量排行",
+    "zh-Hans": "用量排行",
+    "en": "Usage Ranking",
+    "ja": "使用量ランキング"
+  },
+  "history.ranking.tab.models": {
+    "zh-Hant": "模型",
+    "zh-Hans": "模型",
+    "en": "Models",
+    "ja": "モデル"
+  },
+  "history.ranking.tab.sources": {
+    "zh-Hant": "來源",
+    "zh-Hans": "来源",
+    "en": "Sources",
+    "ja": "ソース"
+  },
+  "history.ranking.reqs": {
+    "zh-Hant": "次",
+    "zh-Hans": "次",
+    "en": "reqs",
+    "ja": "回"
+  },
+  "history.safety.title": {
+    "zh-Hant": "Antigravity 背景安全審查",
+    "zh-Hans": "Antigravity 后台安全审查",
+    "en": "Antigravity Safety Reviews",
+    "ja": "Antigravity セキュリティ審査"
+  },
+  "history.safety.readonlyBadge": {
+    "zh-Hant": "本機唯讀日誌",
+    "zh-Hans": "本地只读日志",
+    "en": "Local Read-Only",
+    "ja": "ローカル読取専用"
+  },
+  "history.safety.refresh": {
+    "zh-Hant": "重新掃描日誌",
+    "zh-Hans": "重新扫描日志",
+    "en": "Rescan local logs",
+    "ja": "ログを再スキャン"
+  },
+  "history.safety.show": {
+    "zh-Hant": "展開明細",
+    "zh-Hans": "展开明细",
+    "en": "Details",
+    "ja": "詳細"
+  },
+  "history.safety.hide": {
+    "zh-Hant": "收起",
+    "zh-Hans": "收起",
+    "en": "Hide",
+    "ja": "閉じる"
+  },
+  "history.safety.light": {
+    "zh-Hant": "輕量預檢",
+    "zh-Hans": "轻量预检",
+    "en": "Light Pre-check",
+    "ja": "軽量チェック"
+  },
+  "history.safety.heavy": {
+    "zh-Hant": "深度審查",
+    "zh-Hans": "深度审查",
+    "en": "Deep Review",
+    "ja": "詳細審査"
+  },
+  "history.safety.triggered": {
+    "zh-Hant": "觸發攔截",
+    "zh-Hans": "触发拦截",
+    "en": "Triggered",
+    "ja": "検知"
+  },
+  "history.safety.avgLatency": {
+    "zh-Hant": "平均延遲",
+    "zh-Hans": "平均延迟",
+    "en": "Avg Latency",
+    "ja": "平均遅延"
+  },
+  "history.safety.flag": {
+    "zh-Hant": "已觸發",
+    "zh-Hans": "已触发",
+    "en": "TRIGGERED",
+    "ja": "検知"
+  },
+  "telemetry.cache.savedNotice": {
+    "zh-Hant": "今日快取命中節省 API 等值約 %@",
+    "zh-Hans": "今日缓存命中节省 API 等值约 %@",
+    "en": "Prompt cache saved ~%@ in API-equivalent cost today",
+    "ja": "本日のキャッシュヒットによる節約額（API換算）: 約 %@"
+  },
+  "telemetry.dashboard.cacheHit": {
+    "zh-Hant": "快取命中 %@",
+    "zh-Hans": "缓存命中 %@",
+    "en": "Cache %@",
+    "ja": "キャッシュ %@"
+  },
+  "telemetry.agent.contextWithLimit": {
+    "zh-Hant": "上下文：%@ / %@（%@）",
+    "zh-Hans": "上下文：%@ / %@（%@）",
+    "en": "Context: %@ / %@ (%@)",
+    "ja": "コンテキスト: %@ / %@ (%@)"
+  },
+  "telemetry.agent.contextUsed": {
+    "zh-Hant": "上下文：%@",
+    "zh-Hans": "上下文：%@",
+    "en": "Context: %@",
+    "ja": "コンテキスト: %@"
   }
 }

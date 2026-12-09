@@ -68,8 +68,13 @@ struct AntigravityParser: Sendable {
         let maxGenerations = 4
         let maxExecutors = 4
         guard emitted.count > maxEmitted || generations.count > maxGenerations
-            || generationOfStep.count > maxEmitted || executors.count > maxExecutors else {
+            || generationOfStep.count > maxEmitted || executors.count > maxExecutors
+            || state.context?.breakdown != nil else {
             return false
+        }
+        state.context?.breakdown = nil
+        for key in generations.keys where generations[key]?.contextBreakdown != nil {
+            generations[key]?.contextBreakdown = nil
         }
 
         if emitted.count > maxEmitted {
@@ -222,13 +227,26 @@ struct AntigravityParser: Sendable {
         if AntigravityStep.failedStatuses.contains(row.status) { startMs = nil }
         let claim = deduper.claim(key, for: fileID)
         let (resolvedModel, resolvedModes) = modelAndModes(forStep: row.idx, usage: usage)
+        let gen = generation(ofStep: row.idx)
+        let firstMs = Self.resolveFirstMs(startMs: startMs, endMs: endMs, viewableMs: metadata.viewableMs, genTtftMs: gen?.ttftMs)
         let record = ResponseRecord(
             key: key, source: .antigravity, agentId: agentId, model: resolvedModel, startMs: startMs,
-            endMs: endMs, usage: usage.tokens, isFinal: true, modes: resolvedModes
+            endMs: endMs, usage: usage.tokens, isFinal: true, modes: resolvedModes, firstMs: firstMs
         )
         let previous = emitted[key]
         emitted[key] = Emitted(idx: row.idx, usage: usage, record: record)
         if previous?.record != record { emit(ResponseUpsert(record: record, isCompletion: claim == .new)) }
+    }
+
+    private static func resolveFirstMs(startMs: Int64?, endMs: Int64, viewableMs: Int64?, genTtftMs: Int64?) -> Int64? {
+        guard let startMs, endMs >= startMs else { return nil }
+        if let ttft = genTtftMs, ttft >= 0, ttft <= 600_000 {
+            return min(endMs, startMs + ttft)
+        }
+        if let viewableMs, viewableMs >= startMs, viewableMs <= endMs, viewableMs - startMs <= 600_000 {
+            return viewableMs
+        }
+        return nil
     }
 
     /// Resolves both model and execution modes in one lookup, avoiding `executor(coveringStep:)` when the step's
@@ -318,6 +336,30 @@ struct AntigravityParser: Sendable {
         }
         state.model = best?.model
         state.modes = latest?.record.modes ?? .empty
+        if let latestRecord = latest?.record, let ttft = latestRecord.ttftMs {
+            state.latestTtftMs = ttft
+        }
+        if let newestGen = generations.max(by: { $0.key < $1.key })?.value,
+           newestGen.contextUsedTokens != nil || newestGen.contextMaxTokens != nil || newestGen.contextBreakdown != nil {
+            let fallbackUsed = latest?.record.usage.input ?? 0
+            let used = newestGen.contextUsedTokens ?? newestGen.contextBreakdown?.totalTokens ?? fallbackUsed
+            let maxTokens = newestGen.contextMaxTokens ?? state.context?.maxTokens
+            let breakdown = newestGen.contextBreakdown ?? state.context?.breakdown
+            state.context = ContextSnapshot(
+                usedTokens: used,
+                maxTokens: maxTokens,
+                breakdown: breakdown,
+                updatedAtMs: latest?.record.endMs ?? state.lastLineMs
+            )
+        } else if let latestInput = latest?.record.usage.input, latestInput > 0 {
+            if var existing = state.context {
+                existing.usedTokens = latestInput
+                existing.updatedAtMs = latest?.record.endMs ?? state.lastLineMs
+                state.context = existing
+            } else {
+                state.context = ContextSnapshot(usedTokens: latestInput, updatedAtMs: latest?.record.endMs ?? state.lastLineMs)
+            }
+        }
     }
 
     /// METRICS 4.8 Phase: a function of the latest step and the executor rows.

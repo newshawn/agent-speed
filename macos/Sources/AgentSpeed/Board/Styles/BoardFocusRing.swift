@@ -14,7 +14,7 @@ enum BoardFocusRing {
     /// The row's corner radius: the rows' plates (glass 10, neon 9), timing's square-cut data box 5.
     static func radius(_ style: BoardStyle) -> CGFloat {
         switch style {
-        case .glass: 10
+        case .glass, .telemetry: 10
         case .neon: 9
         case .timing: 5
         }

@@ -65,6 +65,15 @@ struct AntigravityGeneration: Equatable, Sendable {
     var responseModel: String?
     /// `chat_model.model_display_name` alone.
     var label: String?
+    /// Native time-to-first-token duration (`chat_model.field 11`) in milliseconds.
+    var ttftMs: Int64?
+    /// Native streaming duration (`chat_model.field 12`) in milliseconds.
+    var streamingMs: Int64?
+    /// Context window occupancy (`chat_model.field 9 → 10`).
+    var contextUsedTokens: Int?
+    var contextMaxTokens: Int?
+    /// 10-bucket context breakdown, populated on demand for the latest active generation only.
+    var contextBreakdown: ContextBreakdown?
 }
 
 /// `ExecutorMetadata` (`executor_metadata.data`).

@@ -39,6 +39,34 @@ struct BoardTick: Equatable {
     var costIsTag = false
     /// The live metrics (DESIGN 2c Live metrics): switches and the hero's values.
     var metrics = BoardMetricsTick()
+    /// Populated only for `.telemetry` boards (zero work for other styles).
+    var telemetry: BoardTelemetryTick?
+}
+
+/// Compact quota bar entry shown inside a `.telemetry` board.
+struct BoardQuotaMiniLine: Equatable, Hashable {
+    var label: String
+    var fraction: Double
+    var percentText: String
+    var resetText: String?
+    var level: QuotaLevel
+}
+
+/// Diagnostic payload for a `.telemetry` board: active session context breakdown, TTFT, prompt cache efficiency, and
+/// top quota windows.
+struct BoardTelemetryTick: Equatable {
+    var sessionName: String?
+    var sessionDetail: String?
+    var sessionPhase: AgentPhase = .idle
+    var sessionSource: SourceKind?
+    var context: ContextSnapshot?
+    var sessionTtftMs: Int64?
+    var todayAverageTtftMs: Int64?
+    var cacheHitRate: Double?
+    var cacheSavedText: String?
+    /// Remaining prompt-cache warm window (0...300s) for the focused session, quantized to 5s steps to avoid excess redraws.
+    var cacheTtlRemainingSec: Int?
+    var quotas: [BoardQuotaMiniLine] = []
 }
 
 /// A board's content for one tick, with the anchors the effects need (board points, y down).

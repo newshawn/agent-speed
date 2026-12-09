@@ -93,8 +93,14 @@ struct SpeedEngine: Sendable {
         if let held = responses[record.key]?.host, held != record.host { return nil }
         var record = record
         if let pricing {
-            record.costMicroUsd = DayLabeler.hasDay(record.endMs)
-                ? pricing.cost(of: record, day: dayLabeler.label(forMs: record.endMs)) : nil
+            if DayLabeler.hasDay(record.endMs) {
+                let day = dayLabeler.label(forMs: record.endMs)
+                record.costMicroUsd = pricing.cost(of: record, day: day)
+                record.cacheSavingsMicroUsd = pricing.cacheSavings(of: record, day: day)
+            } else {
+                record.costMicroUsd = nil
+                record.cacheSavingsMicroUsd = nil
+            }
         }
         let old = responses.updateValue(record, forKey: record.key)
         projects[record.key] = project
@@ -197,6 +203,8 @@ struct SpeedEngine: Sendable {
             averageToday: ledger?.average,
             unfinalizedToday: ledger?.unfinalized ?? 0,
             todayCost: ledger?.cost ?? .zero,
+            todayCacheSavingsMicroUsd: ledger?.cacheSavingsMicroUsd ?? 0,
+            todayAverageTtftMs: ledger?.averageTtftMs,
             todayCostBySource: ledger?.costBySource ?? [:],
             todayCostByModel: ledger?.costByModel ?? [:],
             todayUnpricedFacts: (ledger?.unpricedFacts ?? [:]).compactMapValues { tally in
@@ -390,7 +398,9 @@ struct SpeedEngine: Sendable {
             guard DayLabeler.hasDay(record.endMs),
                   let cost = pricing.cost(of: record, day: dayLabeler.label(forMs: record.endMs)) else { continue }
             var priced = record
+            let day = dayLabeler.label(forMs: record.endMs)
             priced.costMicroUsd = cost
+            priced.cacheSavingsMicroUsd = pricing.cacheSavings(of: record, day: day)
             responses[key] = priced
             ledger?.replace(record, with: priced)
             spendSink?.spend(priced)
@@ -507,6 +517,16 @@ struct SpeedEngine: Sendable {
             }
             intelligence.score = perf.value(agentId: agent.id, lastLineMs: agent.lastLineMs, idle: phase == .idle)
             let lastEnd = ends[agent.id]
+            let agentSamples = samples[agent.id] ?? []
+            let latestRecord = agentSamples.max { $0.endMs < $1.endMs }
+            let resolvedTtft = agent.latestTtftMs ?? latestRecord?.ttftMs
+            let resolvedContext: ContextSnapshot? = if let ctx = agent.context {
+                ctx
+            } else if let input = latestRecord?.usage.input, input > 0 {
+                ContextSnapshot(usedTokens: input, updatedAtMs: latestRecord?.endMs)
+            } else {
+                nil
+            }
             return EngineAgentStatus(
                 agent: agent,
                 phase: phase,
@@ -517,7 +537,9 @@ struct SpeedEngine: Sendable {
                 signals: WorkSignals(agent.actions, nowMs: nowMs),
                 outputSinceInFlight: agent.inFlightStartMs.map { start in lastEnd.map { $0 >= start } ?? false } ?? false,
                 lastEndMs: lastEnd,
-                repeatFailureMs: Self.repeatFailure(agent.actions)
+                repeatFailureMs: Self.repeatFailure(agent.actions),
+                context: resolvedContext,
+                latestTtftMs: resolvedTtft
             )
         }
         var listed: [String: EngineAgentStatus] = [:]

@@ -124,6 +124,9 @@ final class BoardRuntime {
             peakText: SpeedFormat.speed(frame.peak)
         )
         let readouts = config.readouts
+        if config.style == .telemetry {
+            tick.telemetry = makeTelemetry(model: model, snapshot: snapshot, previewing: previewing)
+        }
         guard readouts.hero else { return tick }
         let format = model.cost.boardMoney
         if readouts.cost, cost?.state == .subscriptionOnly {
@@ -135,6 +138,111 @@ final class BoardRuntime {
         tick.metrics = .make(readouts: readouts, intelligence: frame.intelligence, agents: frame.groups.flatMap(\.members),
                              cost: hero, costUnit: format.unit, thinkingHidden: thinkingFold.hidden)
         return tick
+    }
+
+    /// Builds the diagnostic payload for `.telemetry` boards only (zero work for `.glass`/`.timing`/`.neon`).
+    private func makeTelemetry(model: AppModel, snapshot: SpeedSnapshot, previewing: Bool) -> BoardTelemetryTick {
+        let allowedSources = config.sources.sourceSet
+        let allowedHosts = config.hosts.hostSet
+        let candidates = snapshot.agents.filter { agent in
+            (allowedSources?.contains(agent.source) ?? true)
+                && (allowedHosts?.contains(agent.host) ?? true)
+        }
+        let focused = candidates.max { lhs, rhs in
+            let lScore = focusScore(lhs)
+            let rScore = focusScore(rhs)
+            if lScore != rScore { return lScore < rScore }
+            return lhs.lastActivity < rhs.lastActivity
+        }
+
+        let eff = snapshot.todayCacheEfficiency
+        let savedText: String? = (!previewing && eff.savedMicroUsd > 0)
+            ? model.cost.amountText(microUsd: eff.savedMicroUsd)
+            : nil
+
+        var ttlRemaining: Int?
+        if let updatedMs = focused?.context?.updatedAtMs {
+            let nowMs = Int64(snapshot.timestamp.timeIntervalSince1970 * 1000)
+            let elapsedSec = max(0, Int((nowMs - updatedMs) / 1000))
+            if elapsedSec < 300 {
+                // Quantize to 5-second steps so BoardPresenter skips redundant rasterization.
+                ttlRemaining = ((300 - elapsedSec + 2) / 5) * 5
+            }
+        }
+
+        let quotas = topQuotaMiniLines(model: model, allowedSources: allowedSources)
+        let l10n = model.l10n
+        let detail = focused.map { agent in
+            [agent.model, l10n(agent.source.titleKey)].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
+        }
+
+        return BoardTelemetryTick(
+            sessionName: focused.map { $0.project.isEmpty ? l10n($0.source.titleKey) : $0.project },
+            sessionDetail: detail,
+            sessionPhase: focused?.phase ?? .idle,
+            sessionSource: focused?.source,
+            context: focused?.context,
+            sessionTtftMs: focused?.latestTtftMs,
+            todayAverageTtftMs: snapshot.todayAverageTtftMs,
+            cacheHitRate: eff.hitRate,
+            cacheSavedText: savedText,
+            cacheTtlRemainingSec: ttlRemaining,
+            quotas: quotas
+        )
+    }
+
+    private func focusScore(_ agent: AgentStatus) -> Int {
+        var score = 0
+        if agent.phase == .generating { score += 100 }
+        else if agent.phase == .tools { score += 60 }
+        if agent.context?.breakdown != nil { score += 30 }
+        else if agent.context != nil { score += 15 }
+        if !agent.isSubagent { score += 5 }
+        return score
+    }
+
+    private func topQuotaMiniLines(model: AppModel, allowedSources: SourceSet?) -> [BoardQuotaMiniLine] {
+        let nowMs = model.quota.clockMs
+        let l10n = model.l10n
+        var items: [(priority: Double, line: BoardQuotaMiniLine)] = []
+        for source in QuotaController.sources where allowedSources?.contains(source) ?? true {
+            guard let snap = model.quota.snapshot(source) else { continue }
+            for window in snap.windows {
+                let pct = min(100, max(0, Int(window.usedPercent.rounded())))
+                let fraction = min(1, max(0, window.usedPercent / 100))
+                let windowShort = window.kind == .sevenDay ? "7d" : "5h"
+                let label: String
+                if let name = window.name, !name.isEmpty {
+                    label = "\(name) \(windowShort)"
+                } else {
+                    label = "\(l10n(source.titleKey)) \(windowShort)"
+                }
+                let reset = window.resetsAtMs.flatMap { resetMs -> String? in
+                    let remainSec = max(0, Int((resetMs - nowMs) / 1000))
+                    guard remainSec > 0 else { return nil }
+                    if remainSec >= 86_400 {
+                        return "\(remainSec / 86_400)d\((remainSec % 86_400) / 3600)h"
+                    }
+                    if remainSec >= 3600 {
+                        return "\(remainSec / 3600)h\((remainSec % 3600) / 60)m"
+                    }
+                    return "\(max(1, remainSec / 60))m"
+                }
+                let level: QuotaLevel = fraction >= 0.9 ? .critical : fraction >= 0.75 ? .warning : .normal
+                let boost = source == .antigravity ? 0.15 : 0
+                items.append((
+                    priority: fraction + boost,
+                    line: BoardQuotaMiniLine(
+                        label: label,
+                        fraction: fraction,
+                        percentText: "\(pct)%",
+                        resetText: reset,
+                        level: level
+                    )
+                ))
+            }
+        }
+        return items.sorted { $0.priority > $1.priority }.prefix(2).map(\.line)
     }
 
     /// The board's billable cost (METRICS 9.4, 9.5); nil while the preview runs (it has no prices) or no source can

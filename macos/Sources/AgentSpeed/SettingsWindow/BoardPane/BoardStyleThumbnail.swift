@@ -47,6 +47,7 @@ struct BoardStyleThumbnail: View {
         case .glass: dark ? .white.opacity(0.16) : .black.opacity(0.09)
         case .timing: dark ? .white.opacity(0.1) : .black.opacity(0.08)
         case .neon: Color(red: 0.25, green: 0.78, blue: 1).opacity(dark ? 0.9 : 0.75)
+        case .telemetry: Color(red: 0.2, green: 0.83, blue: 0.6).opacity(dark ? 0.45 : 0.4)
         }
     }
 
@@ -82,6 +83,12 @@ struct BoardStyleThumbnail: View {
                 lines.addLine(to: CGPoint(x: step, y: side))
             }
             context.stroke(lines, with: .color(grid), lineWidth: 0.5)
+        case .telemetry:
+            context.fill(Path(bounds), with: .color(dark ? Color(red: 0.06, green: 0.08, blue: 0.12) : Color(red: 0.96, green: 0.97, blue: 0.99)))
+            let glow = CGRect(x: -side * 0.1, y: -side * 0.2, width: side * 0.85, height: side * 0.65)
+            context.fill(Path(ellipseIn: glow), with: .radialGradient(
+                Gradient(colors: [Color(red: 0.22, green: 0.74, blue: 0.97).opacity(dark ? 0.28 : 0.2), .clear]),
+                center: CGPoint(x: glow.midX, y: glow.midY), startRadius: 0, endRadius: glow.width / 2))
         }
     }
 
@@ -119,6 +126,8 @@ struct BoardStyleThumbnail: View {
                 let color = index < 5 ? Color(red: 0.2, green: 0.83, blue: 0.6) : index < 8 ? heat : ink(dark, 0.12)
                 context.fill(Path(segment), with: .color(lit ? color : color))
             }
+        case .telemetry:
+            break
         }
     }
 
@@ -186,10 +195,45 @@ struct BoardStyleThumbnail: View {
                 let color = index < 5 ? Color(red: 0.2, green: 0.83, blue: 0.6) : index < 8 ? heat : ink(dark, 0.12)
                 context.fill(Path(segment), with: .color(color))
             }
+        case .telemetry:
+            break
         }
     }
 
     private func drawRows(_ context: inout GraphicsContext, side: CGFloat, dark: Bool) {
+        if style == .telemetry {
+            let pad = side * 0.1
+            let w = side - 2 * pad
+            // Stacked context bar
+            let barY = side * 0.42
+            let barH = max(2, side * 0.085)
+            let segments: [(CGFloat, Color)] = [
+                (0.32, Color(red: 0.22, green: 0.74, blue: 0.97)),
+                (0.22, Color(red: 0.65, green: 0.55, blue: 0.98)),
+                (0.18, Color(red: 0.2, green: 0.83, blue: 0.6)),
+                (0.12, Color(red: 0.98, green: 0.75, blue: 0.14)),
+            ]
+            context.fill(Path(roundedRect: CGRect(x: pad, y: barY, width: w, height: barH), cornerRadius: barH / 2),
+                         with: .color(ink(dark, 0.14)))
+            var x = pad
+            for (share, color) in segments {
+                let sw = w * share
+                context.fill(Path(roundedRect: CGRect(x: x, y: barY, width: sw - 0.5, height: barH), cornerRadius: barH / 3),
+                             with: .color(color))
+                x += sw
+            }
+            // Cache bar + 2 quota micro bars
+            for i in 0..<2 {
+                let y = side * (0.62 + CGFloat(i) * 0.14)
+                let h = max(1.5, side * 0.055)
+                context.fill(Path(roundedRect: CGRect(x: pad, y: y, width: w, height: h), cornerRadius: h / 2),
+                             with: .color(ink(dark, 0.12)))
+                let fill = w * (i == 0 ? 0.76 : 0.48)
+                context.fill(Path(roundedRect: CGRect(x: pad, y: y, width: fill, height: h), cornerRadius: h / 2),
+                             with: .color(i == 0 ? Color(red: 0.2, green: 0.83, blue: 0.6) : heat))
+            }
+            return
+        }
         let pad = side * 0.1
         let rowHeight = side * 0.135
         var y = side * 0.4

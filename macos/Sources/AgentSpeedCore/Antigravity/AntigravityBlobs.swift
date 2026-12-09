@@ -12,8 +12,8 @@ enum AntigravityBlobs {
     }
 
     /// `CortexStepGeneratorMetadata` of `gen_metadata.data`.
-    static func generation(_ blob: UnsafeRawBufferPointer) -> LineExtraction<AntigravityGeneration> {
-        extraction(try? generationMetadata(blob))
+    static func generation(_ blob: UnsafeRawBufferPointer, includeBreakdown: Bool = false) -> LineExtraction<AntigravityGeneration> {
+        extraction(try? generationMetadata(blob, includeBreakdown: includeBreakdown))
     }
 
     /// Bounds of skimming a `gen_metadata` row too large to load (METRICS 4.8): its blob length, reads, packed step
@@ -22,12 +22,18 @@ enum AntigravityBlobs {
     static let maxSkimReads = 4096
     static let maxSkimSteps = 64 << 10
     static let maxSkimName = 4096
+    /// Maximum size of `chat_model.field 9` (`contextWindowMetadata` wrapper) skimmed in incremental blob I/O.
+    static let maxSkimContextBytes = 256 << 10
 
     /// `CortexStepGeneratorMetadata` of a row too large to load, from its field headers alone (METRICS 4.8): only
-    /// `step_indices` and the last `chat_model`'s `response_model` and `model_display_name` are read; `read(offset,
-    /// size)` returns those bytes of the blob of `length` bytes.
-    static func skimGeneration(length: Int, read: @escaping (Int, Int) throws -> [UInt8]) -> LineExtraction<AntigravityGeneration> {
-        var skim = GenerationSkim(length: length, read: read)
+    /// `step_indices` and the last `chat_model`'s model names, TTFT/streaming durations, and context window metadata
+    /// are read; `read(offset, size)` returns those bytes of the blob of `length` bytes.
+    static func skimGeneration(
+        length: Int,
+        includeBreakdown: Bool = false,
+        read: @escaping (Int, Int) throws -> [UInt8]
+    ) -> LineExtraction<AntigravityGeneration> {
+        var skim = GenerationSkim(length: length, includeBreakdown: includeBreakdown, read: read)
         return extraction(try? skim.run())
     }
 
@@ -180,7 +186,7 @@ enum AntigravityBlobs {
         )
     }
 
-    private static func generationMetadata(_ blob: UnsafeRawBufferPointer) throws(ProtobufError) -> AntigravityGeneration {
+    private static func generationMetadata(_ blob: UnsafeRawBufferPointer, includeBreakdown: Bool) throws(ProtobufError) -> AntigravityGeneration {
         var reader = ProtobufReader(blob)
         var chatPayload: UnsafeRawBufferPointer?
         var stepIndices: Set<UInt64> = []
@@ -206,19 +212,216 @@ enum AntigravityBlobs {
             var chatReader = ProtobufReader(chatPayload)
             var responsePayload: UnsafeRawBufferPointer?
             var labelPayload: UnsafeRawBufferPointer?
+            var ttftPayload: UnsafeRawBufferPointer?
+            var streamingPayload: UnsafeRawBufferPointer?
+            var contextContainerPayload: UnsafeRawBufferPointer?
             while let field = try chatReader.next() {
                 guard field.wire == .lengthDelimited else { continue }
-                if field.number == 19 {
-                    responsePayload = field.payload
-                } else if field.number == 21 {
-                    labelPayload = field.payload
+                switch field.number {
+                case 9: contextContainerPayload = field.payload
+                case 11: ttftPayload = field.payload
+                case 12: streamingPayload = field.payload
+                case 19: responsePayload = field.payload
+                case 21: labelPayload = field.payload
+                default: break
                 }
             }
             generation.responseModel = nonEmpty(responsePayload)
             generation.label = nonEmpty(labelPayload)
             generation.model = generation.responseModel ?? generation.label
+            if let p = ttftPayload { generation.ttftMs = try decodeDurationMs(p) }
+            if let p = streamingPayload { generation.streamingMs = try decodeDurationMs(p) }
+            if let p = contextContainerPayload, let ctx = try decodeContextContainer(p, includeBreakdown: includeBreakdown) {
+                generation.contextUsedTokens = ctx.used
+                generation.contextMaxTokens = ctx.max
+                generation.contextBreakdown = ctx.breakdown
+            }
         }
         return generation
+    }
+
+    /// Decodes a `google.protobuf.Duration` payload into non-negative milliseconds (bounded at 1 hour).
+    static func decodeDurationMs(_ blob: UnsafeRawBufferPointer) throws(ProtobufError) -> Int64? {
+        var reader = ProtobufReader(blob)
+        var seconds: Int64 = 0
+        var nanos: Int64 = 0
+        var seen = false
+        while let field = try reader.next() {
+            guard field.wire == .varint else { continue }
+            if field.number == 1 {
+                seconds = Int64(bitPattern: field.varint)
+                seen = true
+            } else if field.number == 2 {
+                nanos = Int64(bitPattern: field.varint)
+                seen = true
+            }
+        }
+        guard seen, seconds >= 0, seconds <= 3600, nanos >= 0, nanos <= 999_999_999 else { return nil }
+        return seconds * 1000 + nanos / 1_000_000
+    }
+
+    /// Decodes `chat_model.field 9` (`field 10` = `contextWindowMetadata`).
+    static func decodeContextContainer(
+        _ blob: UnsafeRawBufferPointer,
+        includeBreakdown: Bool
+    ) throws(ProtobufError) -> (used: Int?, max: Int?, breakdown: ContextBreakdown?)? {
+        var reader = ProtobufReader(blob)
+        var metaPayload: UnsafeRawBufferPointer?
+        while let field = try reader.next() {
+            if field.number == 10, field.wire == .lengthDelimited {
+                metaPayload = field.payload
+            }
+        }
+        guard let metaPayload else { return nil }
+        var metaReader = ProtobufReader(metaPayload)
+        var estimated: UInt64 = 0
+        var maxTokens: UInt64 = 0
+        var breakdownPayload: UnsafeRawBufferPointer?
+        while let field = try metaReader.next() {
+            switch (field.number, field.wire) {
+            case (1, .varint): estimated = field.varint
+            case (4, .varint): maxTokens = field.varint
+            case (3, .lengthDelimited) where includeBreakdown: breakdownPayload = field.payload
+            default: break
+            }
+        }
+        var breakdown: ContextBreakdown?
+        var breakdownTotal = 0
+        if let breakdownPayload {
+            var parsed = ContextBreakdown()
+            var tbReader = ProtobufReader(breakdownPayload)
+            while let field = try tbReader.next() {
+                if field.number == 1, field.wire == .lengthDelimited {
+                    try decodeTopTokenGroup(field.payload, into: &parsed)
+                } else if field.number == 2, field.wire == .varint, field.varint <= maxTokensLimit {
+                    breakdownTotal = Int(field.varint)
+                }
+            }
+            if !parsed.isEmpty { breakdown = parsed }
+        }
+        let usedRaw = estimated > 0 ? estimated : UInt64(max(0, breakdownTotal))
+        let usedVal = usedRaw > 0 && usedRaw <= maxTokensLimit ? Int(usedRaw) : nil
+        let maxVal = maxTokens > 0 && maxTokens <= maxTokensLimit ? Int(maxTokens) : nil
+        guard usedVal != nil || maxVal != nil || breakdown != nil else { return nil }
+        return (usedVal, maxVal, breakdown)
+    }
+
+    private static let maxTokensLimit: UInt64 = 100_000_000
+
+    private static func decodeTopTokenGroup(
+        _ blob: UnsafeRawBufferPointer,
+        into breakdown: inout ContextBreakdown
+    ) throws(ProtobufError) {
+        var reader = ProtobufReader(blob)
+        var name = ""
+        var typeNum: UInt64 = 0
+        var numTokens: UInt64 = 0
+        var children: [UnsafeRawBufferPointer] = []
+        while let field = try reader.next() {
+            switch (field.number, field.wire) {
+            case (1, .lengthDelimited): name = String(decoding: field.payload, as: UTF8.self)
+            case (2, .varint): typeNum = field.varint
+            case (4, .varint): numTokens = field.varint
+            case (5, .lengthDelimited): children.append(field.payload)
+            default: break
+            }
+        }
+        guard numTokens <= maxTokensLimit else { return }
+        let total = Int(numTokens)
+        if typeNum == 7, !children.isEmpty {
+            var attributed = 0
+            for child in children {
+                let (childName, childTokens) = try decodeChildTokenGroup(child)
+                guard childTokens > 0 else { continue }
+                attributed += childTokens
+                breakdown.add(childTokens, to: classifyChatChild(childName))
+            }
+            if total > attributed {
+                breakdown.add(total - attributed, to: .toolResults)
+            }
+            return
+        }
+        if typeNum == 2, !children.isEmpty {
+            var attributed = 0
+            for child in children {
+                let (childName, childTokens) = try decodeChildTokenGroup(child)
+                guard childTokens > 0 else { continue }
+                attributed += childTokens
+                breakdown.add(childTokens, to: isMcpName(childName) ? .mcpTools : .systemTools)
+            }
+            if total > attributed {
+                breakdown.add(total - attributed, to: isMcpName(name) ? .mcpTools : .systemTools)
+            }
+            return
+        }
+        breakdown.add(total, to: classifyTopGroup(type: typeNum, name: name))
+    }
+
+    private static func decodeChildTokenGroup(_ blob: UnsafeRawBufferPointer) throws(ProtobufError) -> (String, Int) {
+        var reader = ProtobufReader(blob)
+        var name = ""
+        var tokens: UInt64 = 0
+        while let field = try reader.next() {
+            switch (field.number, field.wire) {
+            case (1, .lengthDelimited): name = String(decoding: field.payload, as: UTF8.self)
+            case (3, .varint): tokens = field.varint
+            case (4, .varint) where tokens == 0: tokens = field.varint
+            default: break
+            }
+        }
+        let clamped = tokens <= maxTokensLimit ? Int(tokens) : 0
+        return (name, clamped)
+    }
+
+    private static func isMcpName(_ name: String) -> Bool {
+        let lower = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.contains("mcp") || lower == "call_mcp_tool" || lower == "list_mcp_resources" || lower == "read_mcp_resource"
+    }
+
+    private static func classifyTopGroup(type: UInt64, name: String) -> ContextBreakdown.Bucket {
+        let lower = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch type {
+        case 1:
+            if lower.contains("skill") { return .skills }
+            if lower.contains("rule") { return .userRules }
+            if isMcpName(lower) { return .mcpTools }
+            return .systemPrompt
+        case 2:
+            return isMcpName(lower) ? .mcpTools : .systemTools
+        case 3:
+            return .userRules
+        case 4:
+            return .mcpTools
+        case 5, 8, 9, 10:
+            return .skills
+        case 6:
+            return .subagentNotices
+        case 7:
+            return classifyChatChild(lower)
+        default:
+            if lower.contains("skill") { return .skills }
+            if lower.contains("rule") { return .userRules }
+            if isMcpName(lower) { return .mcpTools }
+            if lower.contains("tool") { return .systemTools }
+            return .systemPrompt
+        }
+    }
+
+    private static func classifyChatChild(_ name: String) -> ContextBreakdown.Bucket {
+        let lower = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower.contains("checkpoint") || lower.contains("summary") || lower.contains("compact") {
+            return .compactionSummary
+        }
+        if lower.contains("subagent") || lower.contains("swarm") || lower.contains("agent_message") {
+            return .subagentNotices
+        }
+        if lower.contains("user_input") || lower.contains("user_message") || lower == "user" {
+            return .userMessages
+        }
+        if lower.contains("planner") || lower.contains("assistant") || lower.contains("model_response") || lower.contains("notify_user") {
+            return .assistantReplies
+        }
+        return .toolResults
     }
 
     private static func executorMetadata(_ blob: UnsafeRawBufferPointer) throws(ProtobufError) -> AntigravityExecutor {
@@ -409,17 +612,24 @@ private struct GenerationSkim {
     }
 
     let length: Int
+    let includeBreakdown: Bool
     let read: (Int, Int) throws -> [UInt8]
     private var reads = 0
 
-    init(length: Int, read: @escaping (Int, Int) throws -> [UInt8]) {
+    init(length: Int, includeBreakdown: Bool = false, read: @escaping (Int, Int) throws -> [UInt8]) {
         self.length = length
+        self.includeBreakdown = includeBreakdown
         self.read = read
     }
 
     mutating func run() throws -> AntigravityGeneration {
         var steps = Set<UInt64>()
         var response = "", label = ""
+        var ttftMs: Int64?
+        var streamingMs: Int64?
+        var contextUsed: Int?
+        var contextMax: Int?
+        var contextBreakdown: ContextBreakdown?
         var position = 0
         while position < length {
             let field = try field(at: position, end: length)
@@ -434,14 +644,41 @@ private struct GenerationSkim {
             } else if field.number == 1, field.wire == 2 {
                 response = ""
                 label = ""
+                ttftMs = nil
+                streamingMs = nil
+                contextUsed = nil
+                contextMax = nil
+                contextBreakdown = nil
                 var sub = field.start
                 while sub < field.end {
                     let inner = try self.field(at: sub, end: field.end)
                     sub = inner.end
-                    guard inner.wire == 2, inner.number == 19 || inner.number == 21 else { continue }
-                    let text = inner.size > 0 && inner.size <= AntigravityBlobs.maxSkimName
-                        ? String(decoding: try take(inner.start, inner.size), as: UTF8.self) : ""
-                    if inner.number == 19 { response = text } else { label = text }
+                    guard inner.wire == 2 else { continue }
+                    switch inner.number {
+                    case 19, 21:
+                        let text = inner.size > 0 && inner.size <= AntigravityBlobs.maxSkimName
+                            ? String(decoding: try take(inner.start, inner.size), as: UTF8.self) : ""
+                        if inner.number == 19 { response = text } else { label = text }
+                    case 11, 12:
+                        if inner.size > 0 && inner.size <= 32 {
+                            let bytes = try take(inner.start, inner.size)
+                            let ms = bytes.withUnsafeBytes { try? AntigravityBlobs.decodeDurationMs($0) } ?? nil
+                            if inner.number == 11 { ttftMs = ms } else { streamingMs = ms }
+                        }
+                    case 9:
+                        if inner.size > 0 && inner.size <= AntigravityBlobs.maxSkimContextBytes {
+                            let bytes = try take(inner.start, inner.size)
+                            if let ctx = bytes.withUnsafeBytes({
+                                try? AntigravityBlobs.decodeContextContainer($0, includeBreakdown: includeBreakdown)
+                            }) ?? nil {
+                                contextUsed = ctx.used
+                                contextMax = ctx.max
+                                contextBreakdown = ctx.breakdown
+                            }
+                        }
+                    default:
+                        break
+                    }
                 }
             }
         }
@@ -449,6 +686,11 @@ private struct GenerationSkim {
         generation.responseModel = response.isEmpty ? nil : response
         generation.label = label.isEmpty ? nil : label
         generation.model = generation.responseModel ?? generation.label
+        generation.ttftMs = ttftMs
+        generation.streamingMs = streamingMs
+        generation.contextUsedTokens = contextUsed
+        generation.contextMaxTokens = contextMax
+        generation.contextBreakdown = contextBreakdown
         return generation
     }
 

@@ -22,6 +22,10 @@ struct EngineAgent: Equatable, Sendable {
     var parentId: String?
     /// Its stored tool calls (METRICS 6.10), oldest first.
     var actions: [ToolAction] = []
+    /// Latest known context window snapshot.
+    var context: ContextSnapshot?
+    /// Latest observed time-to-first-token in milliseconds.
+    var latestTtftMs: Int64?
 
     init(
         id: String,
@@ -66,6 +70,8 @@ struct EngineAgent: Equatable, Sendable {
         sessionModes = state.sessionModes
         configuredModes = state.configuredModes
         actions = state.actions.actions
+        context = state.context
+        latestTtftMs = state.latestTtftMs
     }
 
     /// Project name from the transcript location when the transcript never named a working directory. Gemini CLI
@@ -113,6 +119,8 @@ struct EngineAgentStatus: Equatable, Sendable {
     var outputSinceInFlight = false
     var lastEndMs: Int64?
     var repeatFailureMs: Int64?
+    var context: ContextSnapshot?
+    var latestTtftMs: Int64?
 }
 
 /// Everything the engine computes for one instant.
@@ -138,6 +146,8 @@ struct EngineOutput: Sendable {
     var unfinalizedToday: Int
     /// Today's cost (METRICS 9.6): in total, per source and per source and model.
     var todayCost: CostTally = .zero
+    var todayCacheSavingsMicroUsd: Int64 = 0
+    var todayAverageTtftMs: Int64?
     var todayCostBySource: [SourceKind: CostTally] = [:]
     var todayCostByModel: [SourceKind: [String: CostTally]] = [:]
     /// Today's unpriced facts per source (METRICS 9.6, 9.10 *Live*), in the fact order.

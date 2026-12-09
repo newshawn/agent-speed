@@ -33,7 +33,11 @@ struct AgentRow: View {
         let sourceName = l10n(agent.source.titleKey)
         let project = agent.project.isEmpty ? sourceName : agent.project
         // Model first: when space runs out the source name truncates, and the badge color still carries it.
-        let detail = [agent.model, sourceName].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
+        let ctxPart: String? = agent.context.flatMap { ctx in
+            if let frac = ctx.fraction { return "ctx \(Int((frac * 100).rounded()))%" }
+            return ctx.usedTokens >= 1000 ? "ctx \(SpeedFormat.tokens(ctx.usedTokens))" : nil
+        }
+        let detail = [agent.model, sourceName, ctxPart].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
         // A remote agent's host follows (DESIGN 13), kept readable while the model and source give way.
         let hostName = Self.hostName(of: agent, model: model)
         let hostSuffix = hostName.map { " · " + $0 }
@@ -171,6 +175,17 @@ struct AgentRow: View {
         if capsule.effort != nil || capsule.speed != nil { lines += capsule.tooltipLines(l10n) }
         if let traffic = traffic(of: agent, model: model) {
             lines.append(l10n("traffic.agent.tooltip", TrafficText(model: model).pair(traffic)))
+        }
+        if let ctx = agent.context {
+            if let maxT = ctx.maxTokens, let frac = ctx.fraction {
+                lines.append(l10n("telemetry.agent.contextWithLimit", SpeedFormat.tokens(ctx.usedTokens),
+                                  SpeedFormat.tokens(maxT), "\(Int((frac * 100).rounded()))%"))
+            } else if ctx.usedTokens > 0 {
+                lines.append(l10n("telemetry.agent.contextUsed", SpeedFormat.tokens(ctx.usedTokens)))
+            }
+        }
+        if let ttft = agent.latestTtftMs {
+            lines.append("TTFT: \(BoardTelemetryContent.formatLatency(ttft))")
         }
         return lines
     }

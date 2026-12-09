@@ -23,8 +23,17 @@ public struct ResponseRecord: Equatable, Hashable, Sendable {
     public var fast: Bool
     /// Integer micro-USD (METRICS 9.3), set by pricing; nil while unpriced or when the price is unknown.
     public var costMicroUsd: Int64?
+    /// Integer micro-USD saved via prompt cache reads vs full input price; nil while unpriced.
+    public var cacheSavingsMicroUsd: Int64?
     /// `local`, or the id of the remote host the response was read on (REMOTE 2.2).
     public var host: String
+
+    /// Time-to-first-token in milliseconds when `startMs` and `firstMs` form a valid positive interval (bounded at 10m).
+    public var ttftMs: Int64? {
+        guard let startMs, let firstMs, firstMs >= startMs, firstMs <= endMs else { return nil }
+        let delta = firstMs - startMs
+        return delta <= 600_000 ? delta : nil
+    }
 
     /// A final response with a valid interval contributes measured speed.
     public var isMeasured: Bool { isFinal && ResponseTiming.effectiveStart(startMs: startMs, endMs: endMs) != nil }
@@ -41,6 +50,7 @@ public struct ResponseRecord: Equatable, Hashable, Sendable {
         provider: String? = nil,
         fast: Bool = false,
         costMicroUsd: Int64? = nil,
+        cacheSavingsMicroUsd: Int64? = nil,
         requestCount: Int = 1,
         modes: ExecutionModes = .empty,
         firstMs: Int64? = nil,
@@ -61,6 +71,7 @@ public struct ResponseRecord: Equatable, Hashable, Sendable {
         self.provider = provider.flatMap { $0.isEmpty ? nil : $0 }
         self.fast = fast
         self.costMicroUsd = costMicroUsd
+        self.cacheSavingsMicroUsd = cacheSavingsMicroUsd
     }
 }
 
@@ -101,6 +112,10 @@ struct AgentState: Equatable, Sendable {
     var malformedLines = 0
     /// The file's tool calls (METRICS 6.10).
     var actions = ActionLog()
+    /// Latest known context window snapshot (Antigravity carries full breakdown while active).
+    var context: ContextSnapshot?
+    /// Most recent observed time-to-first-token in milliseconds.
+    var latestTtftMs: Int64?
 
     init(source: SourceKind, isSubagent: Bool = false) {
         self.source = source

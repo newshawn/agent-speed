@@ -112,6 +112,8 @@ enum SnapshotBuilder {
             agent.outputSinceInFlight = row.outputSinceInFlight
             agent.lastResponseEnd = row.lastEndMs.map(date)
             agent.repeatFailureAt = row.repeatFailureMs.map(date)
+            agent.context = row.context
+            agent.latestTtftMs = row.latestTtftMs
             return agent
         }
         let sources = SourceKind.allCases.map { kind in
@@ -157,6 +159,8 @@ enum SnapshotBuilder {
             intelligence: output.intelligence,
             report: output.report
         )
+        snapshot.todayCacheSavingsMicroUsd = output.todayCacheSavingsMicroUsd
+        snapshot.todayAverageTtftMs = output.todayAverageTtftMs
         if !context.remote.hosts.isEmpty {
             (snapshot.hosts, snapshot.hostSources) = hosts(output, context: context)
         }
