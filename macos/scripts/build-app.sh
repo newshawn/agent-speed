@@ -34,6 +34,8 @@ Options:
   --relay-dir DIR   Folder with agent-speed-relay-linux-x86_64 and
                     agent-speed-relay-linux-aarch64 (default:
                     <repo>/linux/relay/dist, built by linux/relay/build-static.sh).
+  --no-relay        Omit remote Linux relay binaries (for local macOS builds
+                    without Docker; avoids re-bundling stale relays).
   --arch ARCH       Target architecture: universal (default) or arm64.
   -h, --help        Show this help.
 
@@ -64,6 +66,7 @@ OUTPUT_DIR="$REPO_ROOT/dist"
 PREBUILT_BINARY=""
 PREBUILT_HELPER=""
 RELAY_DIR="$REPO_ROOT/linux/relay/dist"
+INCLUDE_RELAY=1
 TARGET_ARCH="universal"
 
 while [[ $# -gt 0 ]]; do
@@ -80,6 +83,7 @@ while [[ $# -gt 0 ]]; do
         --helper=*) PREBUILT_HELPER="${1#*=}"; shift ;;
         --relay-dir) need_value "$@"; RELAY_DIR="$2"; shift 2 ;;
         --relay-dir=*) RELAY_DIR="${1#*=}"; shift ;;
+        --no-relay) INCLUDE_RELAY=0; shift ;;
         --arch) need_value "$@"; TARGET_ARCH="$2"; shift 2 ;;
         --arch=*) TARGET_ARCH="${1#*=}"; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -108,15 +112,21 @@ BUILD_NUMBER="${BUILD_NUMBER:-$VERSION}"
 [[ "$(uname -s)" == "Darwin" ]] || die "This script must run on macOS."
 
 RELAY_ARCHS=(x86_64 aarch64)
-for arch in "${RELAY_ARCHS[@]}"; do
-    relay="$RELAY_DIR/agent-speed-relay-linux-$arch"
-    [[ -f "$relay" ]] \
-        || die "Missing remote relay $relay." "Build it with linux/relay/build-static.sh $arch, or pass --relay-dir."
-    [[ "$(head -c 4 "$relay" | od -An -tx1 | tr -d ' \n')" == "7f454c46" ]] \
-        || die "$relay is not a Linux executable."
-    LC_ALL=C grep -a -q -x -F "$VERSION" <(strings -a "$relay") \
-        || die "$relay was not built from version $VERSION." "Rebuild it with linux/relay/build-static.sh $arch."
-done
+RELAY_FORBIDDEN_PATTERN='cloudcode-pa\.googleapis\.com|loadCodeAssist|retrieveUserQuota|GetUserStatus|RetrieveUserQuotaSummary|exa\.language_server_pb|ANTIGRAVITY_CSRF_TOKEN|oauth_creds'
+if [[ "$INCLUDE_RELAY" -eq 1 ]]; then
+    for arch in "${RELAY_ARCHS[@]}"; do
+        relay="$RELAY_DIR/agent-speed-relay-linux-$arch"
+        [[ -f "$relay" ]] \
+            || die "Missing remote relay $relay." "Build it with linux/relay/build-static.sh $arch, pass --relay-dir, or pass --no-relay."
+        [[ "$(head -c 4 "$relay" | od -An -tx1 | tr -d ' \n')" == "7f454c46" ]] \
+            || die "$relay is not a Linux executable."
+        LC_ALL=C grep -a -q -x -F "$VERSION" <(strings -a "$relay") \
+            || die "$relay was not built from version $VERSION." "Rebuild it with linux/relay/build-static.sh $arch."
+        if LC_ALL=C grep -a -q -E "$RELAY_FORBIDDEN_PATTERN" <(strings -a "$relay"); then
+            die "$relay contains removed Antigravity/Gemini quota symbols." "Rebuild it from clean Linux sources with linux/relay/build-static.sh $arch, or pass --no-relay."
+        fi
+    done
+fi
 for tool in swift lipo vtool strip xcrun codesign plutil ditto xattr strings od; do
     command -v "$tool" >/dev/null 2>&1 || die "Required tool \"$tool\" was not found." "Install Xcode or the Xcode Command Line Tools."
 done
@@ -226,12 +236,16 @@ for language, text in texts.items():
 PY
 info "Resources/{en,zh-Hant,zh-Hans,ja}.lproj/InfoPlist.strings"
 
-mkdir -p "$APP_DIR/Contents/Resources/relay"
-for arch in "${RELAY_ARCHS[@]}"; do
-    cp "$RELAY_DIR/agent-speed-relay-linux-$arch" "$APP_DIR/Contents/Resources/relay/"
-    chmod 644 "$APP_DIR/Contents/Resources/relay/agent-speed-relay-linux-$arch"
-done
-info "Resources/relay/agent-speed-relay-linux-{${RELAY_ARCHS[*]// /,}}"
+if [[ "$INCLUDE_RELAY" -eq 1 ]]; then
+    mkdir -p "$APP_DIR/Contents/Resources/relay"
+    for arch in "${RELAY_ARCHS[@]}"; do
+        cp "$RELAY_DIR/agent-speed-relay-linux-$arch" "$APP_DIR/Contents/Resources/relay/"
+        chmod 644 "$APP_DIR/Contents/Resources/relay/agent-speed-relay-linux-$arch"
+    done
+    info "Resources/relay/agent-speed-relay-linux-{${RELAY_ARCHS[*]// /,}}"
+else
+    info "Resources/relay omitted (--no-relay)"
+fi
 
 step "Signing (ad hoc)"
 xattr -cr "$APP_DIR" 2>/dev/null || true

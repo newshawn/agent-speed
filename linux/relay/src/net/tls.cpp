@@ -122,16 +122,12 @@ Io TlsStream::handshake(const std::string& host, const CaChain* ca) {
         mbedtls_ssl_config_defaults(&s.config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
         return Io::Error;
     }
+    if (!ca) return Io::Error;
     mbedtls_ssl_conf_rng(&s.config, mbedtls_ctr_drbg_random, &s.drbg);
-    if (ca) {
-        mbedtls_ssl_conf_authmode(&s.config, MBEDTLS_SSL_VERIFY_REQUIRED);
-        mbedtls_ssl_conf_ca_chain(&s.config, &ca->certificates().chain, nullptr);
-    } else {
-        mbedtls_ssl_conf_authmode(&s.config, MBEDTLS_SSL_VERIFY_NONE);
-    }
+    mbedtls_ssl_conf_authmode(&s.config, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(&s.config, &ca->certificates().chain, nullptr);
     if (mbedtls_ssl_setup(&s.ssl, &s.config) != 0) return Io::Error;
-    // The name is checked against the certificate and sent as SNI; the loopback address needs neither.
-    if (ca && mbedtls_ssl_set_hostname(&s.ssl, host.c_str()) != 0) return Io::Error;
+    if (mbedtls_ssl_set_hostname(&s.ssl, host.c_str()) != 0) return Io::Error;
     mbedtls_ssl_set_bio(&s.ssl, &s, State::send, State::receive, nullptr);
     while (true) {
         const int code = mbedtls_ssl_handshake(&s.ssl);

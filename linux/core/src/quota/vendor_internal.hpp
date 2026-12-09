@@ -36,8 +36,6 @@ struct VendorService::RouteState {
     RouteReading reading;
     // Browser routes: when the session was last read (only when a request is due).
     std::optional<std::int64_t> checkedMs;
-    // Gemini: the project of the current token, learned once per token.
-    std::optional<std::pair<Fingerprint, std::optional<std::string>>> geminiProject;
     std::optional<FileProbe> probe;
     bool inFlight = false;
 };
@@ -52,10 +50,6 @@ struct VendorService::FetchResult {
     std::optional<std::int64_t> observedMs;
     int status = 0;
     bool noCertificates = false;
-    // Gemini: the project `loadCodeAssist` gave (none when it named none).
-    std::optional<std::optional<std::string>> geminiProject;
-    // Antigravity: processes whose token a 401/403 made the reader forget.
-    std::set<std::int64_t> forgetTokens;
     std::string host;
 };
 
@@ -76,15 +70,6 @@ struct Context {
 using Parse = std::function<std::optional<std::vector<Window>>(const json::Value& body, std::int64_t nowMs)>;
 
 void single(const Context& context, VendorService::FetchResult base, http::Request request, Parse parse);
-// `loadCodeAssist` when the token's project is not known yet, then `retrieveUserQuota`.
-void gemini(const Context& context, VendorService::FetchResult base, std::string token,
-            std::optional<std::optional<std::string>> project);
-// The servers' addresses in order, until one answers; when none gives windows, `report` (if any) instead, whose
-// outcome is the round's.
-void antigravity(const Context& context, VendorService::FetchResult base, std::vector<AntigravityServer> servers,
-                 std::shared_ptr<AgyReport> report);
-// agy's usage report alone (no server found).
-void agyReport(const Context& context, VendorService::FetchResult base, const std::shared_ptr<AgyReport>& report);
 
 }  // namespace fetch
 

@@ -64,18 +64,6 @@ http::Request kimiUsages(std::string_view token) {
     return make(http::Method::Get, https(hosts::kKimi, "/coding/v1/usages"), {header("Accept", kJson), bearer(token)});
 }
 
-http::Request geminiLoad(std::string_view token) {
-    return make(http::Method::Post, https(hosts::kGemini, "/v1internal:loadCodeAssist"),
-                {bearer(token), header("Content-Type", kJson)},
-                R"({"metadata":{"ideType":"GEMINI_CLI","pluginType":"GEMINI"}})");
-}
-
-http::Request geminiQuota(std::string_view token, const std::optional<std::string>& project) {
-    return make(http::Method::Post, https(hosts::kGemini, "/v1internal:retrieveUserQuota"),
-                {bearer(token), header("Content-Type", kJson)},
-                project ? "{\"project\":" + jsonQuoted(*project) + "}" : std::string("{}"));
-}
-
 http::Request droidLimits(std::string_view key) {
     return make(http::Method::Get, https(hosts::kFactory, "/api/billing/limits"), {header("Accept", kJson), bearer(key)});
 }
@@ -94,23 +82,6 @@ std::optional<http::Request> qoderCredits(std::string_view cookie, std::string_v
 http::Request workBuddySummary(std::string_view cookie, std::string_view browserUserAgent) {
     return make(http::Method::Post, https(hosts::kWorkBuddy, "/billing/meter/get-user-resource-summary"),
                 {header("Content-Type", kJson), header("Cookie", cookie), header("User-Agent", browserUserAgent)}, "{}");
-}
-
-std::optional<http::Request> antigravity(AntigravityCall call, std::string_view scheme, int port,
-                                         const std::optional<std::string>& token) {
-    if ((scheme != "http" && scheme != "https") || port < 1 || port > 65535) return std::nullopt;
-    const std::string_view method = call == AntigravityCall::Summary ? "RetrieveUserQuotaSummary" : "GetUserStatus";
-    std::vector<http::Header> headers = {header("Connect-Protocol-Version", "1"), header("Content-Type", kJson)};
-    if (token && !token->empty()) headers.push_back(header("X-Codeium-Csrf-Token", *token));
-    auto request = make(http::Method::Post,
-                        std::string(scheme) + "://" + std::string(hosts::kLoopback) + ":" + std::to_string(port) +
-                            "/exa.language_server_pb.LanguageServerService/" + std::string(method),
-                        std::move(headers),
-                        call == AntigravityCall::Summary
-                            ? std::string(R"({"forceRefresh":true})")
-                            : std::string(R"({"metadata":{"ideName":"antigravity","extensionName":"antigravity","ideVersion":"unknown","locale":"en"}})"));
-    request.loopback = true;
-    return request;
 }
 
 }  // namespace agentspeed::quota::requests

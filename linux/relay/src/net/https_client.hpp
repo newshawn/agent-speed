@@ -11,8 +11,7 @@
 #include "net/proxy.hpp"
 
 // The relay's HTTPS client for the quota requests (REMOTE 11.4): HTTP/1.1 over mbedTLS 3 to the hosts of NETWORK 9,
-// through the SSH command's `https_proxy`; redirects refused, 10 s, 256 KiB. Antigravity's loopback route goes to
-// 127.0.0.1 only, without a proxy, within 2 s, taking a self-signed certificate.
+// through the SSH command's `https_proxy`; redirects refused, 10 s, 256 KiB. No loopback requests.
 namespace agentspeed::relay::net {
 
 struct ClientOptions {
@@ -22,7 +21,6 @@ struct ClientOptions {
     // The SSH command's environment (https_proxy, no_proxy); null reads none.
     Variable variable;
     int timeoutMs = quota::http::kTimeoutMs;
-    int loopbackTimeoutMs = quota::http::kLoopbackTimeoutMs;
     std::size_t bodyCap = quota::http::kBodyCap;
     std::function<std::int64_t()> clock;  // Unix ms; null: the system clock
     // Tests: the address a direct request to `host:port` connects to instead (the TLS name stays `host`).

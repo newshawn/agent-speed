@@ -37,10 +37,10 @@ TEST(RelayHttpWire, ParsesOnlyPlainUrls) {
     EXPECT_EQ(url->host, "api.kimi.com");
     EXPECT_EQ(url->port, 443);
     EXPECT_EQ(url->target, "/coding/v1/usages?x=1");
-    const auto loopback = parseUrl("http://127.0.0.1:41234/exa.language_server_pb.LanguageServerService/GetUserStatus");
-    ASSERT_TRUE(loopback);
-    EXPECT_FALSE(loopback->tls);
-    EXPECT_EQ(loopback->port, 41234);
+    const auto plain = parseUrl("http://127.0.0.1:41234/status");
+    ASSERT_TRUE(plain);
+    EXPECT_FALSE(plain->tls);
+    EXPECT_EQ(plain->port, 41234);
     EXPECT_EQ(parseUrl("https://api.factory.ai")->target, "/");
     for (const auto* bad : {"ftp://api.kimi.com/", "https://user@api.kimi.com/", "https://api.kimi.com:0/", "https://api.kimi.com:70000/",
                             "https://[::1]/", "https://api.kimi.com/a b", "https://api.kimi.com/a#frag", "https:///path", "https://a_b.com/"}) {
@@ -58,12 +58,11 @@ TEST(RelayHttpWire, WritesTheRouteHeadersAndTheFramingOnly) {
 
     quota::http::Request post;
     post.method = quota::http::Method::Post;
-    post.url = "http://127.0.0.1:5000/x";
-    post.loopback = true;
+    post.url = "https://www.workbuddy.cn/billing/meter/get-user-resource-summary";
     post.headers = {{"Content-Type", "application/json"}, {"User-Agent", "Mozilla/5.0"}};
     post.body = R"({"forceRefresh": true})";
     EXPECT_EQ(*requestBytes(post, *parseUrl(post.url), "AgentSpeed/9.9.9 (Linux)"),
-              "POST /x HTTP/1.1\r\nHost: 127.0.0.1:5000\r\nContent-Type: application/json\r\nUser-Agent: Mozilla/5.0\r\n"
+              "POST /billing/meter/get-user-resource-summary HTTP/1.1\r\nHost: www.workbuddy.cn\r\nContent-Type: application/json\r\nUser-Agent: Mozilla/5.0\r\n"
               "Content-Length: 22\r\nConnection: close\r\n\r\n{\"forceRefresh\": true}");
 
     for (const auto& header : std::vector<quota::http::Header>{{"Authorization", "Bearer a\r\nX-Evil: 1"},

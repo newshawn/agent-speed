@@ -43,15 +43,6 @@ std::optional<Token> kimiToken(std::string_view text) {
     return tokenOf(root, {"access_token"}, expires);
 }
 
-std::optional<Token> geminiToken(std::string_view text) {
-    json::Document doc;
-    if (!doc.parse(text) || !doc.root().isObject()) return std::nullopt;
-    const auto root = doc.root();
-    std::optional<std::int64_t> expires;
-    if (const auto at = vendors::number(root["expiry_date"])) expires = vendors::truncated(*at);
-    return tokenOf(root, {"access_token"}, expires);
-}
-
 std::string grokCredentialFile(const VendorEnvironment& env) {
     return fsx::join(env.folder("GROK_HOME").value_or(env.inHome(".grok")), "auth.json");
 }
@@ -66,10 +57,6 @@ std::optional<std::string> kimiCredentialFile(const VendorEnvironment& env) {
         if (const auto info = env.fs().stat(file); info && info->regular) return file;
     }
     return std::nullopt;
-}
-
-std::string geminiCredentialFile(const VendorEnvironment& env) {
-    return fsx::join(env.folder("GEMINI_CLI_HOME").value_or(env.home), ".gemini/oauth_creds.json");
 }
 
 std::string droidEnvFile(const VendorEnvironment& env) { return env.inHome(".factory/.env"); }

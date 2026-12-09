@@ -26,14 +26,11 @@ struct Token {
 std::optional<Token> grokToken(std::string_view text);
 // Kimi: `access_token` with `expires_at` in seconds (above 1e11, milliseconds).
 std::optional<Token> kimiToken(std::string_view text);
-// Gemini: `access_token` with `expiry_date` in milliseconds.
-std::optional<Token> geminiToken(std::string_view text);
 
 // Where they are. Kimi's is the first that exists of `$KIMI_CODE_HOME/credentials/kimi-code.json`,
 // `~/.kimi-code/credentials/kimi-code.json` and the legacy `~/.kimi/credentials/kimi-code.json`.
 std::string grokCredentialFile(const VendorEnvironment& env);
 std::optional<std::string> kimiCredentialFile(const VendorEnvironment& env);
-std::string geminiCredentialFile(const VendorEnvironment& env);
 std::string droidEnvFile(const VendorEnvironment& env);
 
 constexpr std::size_t kCredentialFileBytes = 1 << 20;

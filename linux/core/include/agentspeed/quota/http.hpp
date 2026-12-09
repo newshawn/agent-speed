@@ -22,14 +22,12 @@ struct Header {
 
 struct Request {
     Method method = Method::Get;
-    // https://<host>/<path>; the loopback route http:// or https://127.0.0.1:<port>/<path>.
+    // https://<host>/<path> to an allowed remote host only (no loopback).
     std::string url;
     // Exactly the headers QUOTAS 9 lists for the route. The transport adds `User-Agent: AgentSpeed/<version> (Linux)`
     // unless one is given (WorkBuddy sends the browser's, 9.9), and nothing else.
     std::vector<Header> headers;
     std::string body;
-    // Antigravity's language server: 127.0.0.1 only, no proxy, the loopback timeout, a self-signed certificate accepted.
-    bool loopback = false;
     bool operator==(const Request&) const = default;
 };
 
@@ -62,15 +60,14 @@ public:
 
 constexpr std::size_t kBodyCap = 256 * 1024;
 constexpr int kTimeoutMs = 10'000;
-constexpr int kLoopbackTimeoutMs = 2'000;
 
-// NETWORK 9's hosts: the only ones a non-loopback quota request may go to.
+// NETWORK 9's hosts: the only ones a quota request may go to.
 bool allowedHost(std::string_view host);
 
-// The host of an https:// URL, or of http(s)://127.0.0.1:<port> for loopback; nullopt for anything else.
+// The host of an https:// URL; nullopt for anything else.
 std::optional<std::string> hostOf(std::string_view url);
 
-// True when the request may be sent: https to an allowed host, or (loopback) http/https to 127.0.0.1 with a port.
+// True when the request may be sent: https on port 443 to an allowed host only (no loopback, no user info).
 bool permitted(const Request& request);
 
 // RFC 7231 IMF-fixdate (`Tue, 10 Nov 2026 19:26:13 GMT`), also the obsolete RFC 850 and asctime forms.

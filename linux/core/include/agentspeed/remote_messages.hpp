@@ -185,7 +185,7 @@ inline constexpr std::size_t kWindows = 16;
 inline constexpr std::size_t kNameCharacters = 64;
 inline constexpr std::int64_t kMaxMinutes = 527'040;
 inline constexpr double kMaxUsedPercent = 1000;
-// codex, claudeCode, gemini, antigravity, kimi, grokBuild, droid (source order).
+// codex, claudeCode, kimi, grokBuild, droid (source order).
 const std::vector<SourceKind>& hostSources();
 bool hostReads(SourceKind source);
 }  // namespace quotas

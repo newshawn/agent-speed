@@ -14,8 +14,7 @@ enum class Route : std::uint8_t {
     DesktopCache,    // QUOTAS 4
     StatusLine,      // QUOTAS 5
     LocalFile,       // Grok Build's log, Devin
-    Loopback,        // Antigravity
-    AgentSignIn,     // Kimi Code, Gemini CLI, Factory Droid
+    AgentSignIn,     // Kimi Code, Factory Droid
     UserKey,         // ZCode
     BrowserSession,  // Qoder, WorkBuddy
 };

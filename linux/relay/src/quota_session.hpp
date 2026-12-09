@@ -10,7 +10,6 @@
 
 #include "agentspeed/quota/codex.hpp"
 #include "agentspeed/quota/paths.hpp"
-#include "agentspeed/quota/routes/antigravity.hpp"
 #include "agentspeed/quota/routes/environment.hpp"
 #include "agentspeed/remote_messages.hpp"
 #include "channel.hpp"
@@ -31,8 +30,8 @@ class ProcessReader;
 }
 
 // REMOTE 11 on the host: what the app's quota config asks for, read with the CLI routes of QUOTAS (Codex's rollouts,
-// the host's Claude Code bridge and usage cache, Grok Build's log and live request, Antigravity's loopback server,
-// Kimi, Gemini and Droid with the host's own sign-ins) and sent as `quota`, `quotaRemoved` and `quotaBridge` lines.
+// the host's Claude Code bridge and usage cache, Grok Build's log and live request, Kimi and Droid with the host's own
+// sign-ins) and sent as `quota`, `quotaRemoved` and `quotaBridge` lines.
 // Nothing is read for a source that is not in the config's `sources` and enabled in `start`, and nothing asks the
 // network unless the config's `network` is on. Codex's and Claude Code's lines carry their account key (with the
 // config's salt), plan and tier (QUOTAS 10.1, 10.2). Driven by the relay's loop; requests run on the transport's own
@@ -58,8 +57,6 @@ struct QuotaOptions {
     net::ClientOptions client;
     // Tests: the running sources instead of the `/proc` listing (REMOTE 11.2).
     std::function<std::set<SourceKind>()> running;
-    // Tests: Antigravity's servers; null reads `/proc`.
-    std::shared_ptr<quota::AntigravityLocator> antigravity;
 };
 
 class QuotaSession {

@@ -6,8 +6,7 @@
 
 #include "net/socket.hpp"
 
-// TLS for the quota requests on mbedTLS 3 (REMOTE 11.4): the host's CA certificates, the server's name checked; the
-// loopback route alone takes any certificate (Antigravity's language server signs its own).
+// TLS for the quota requests on mbedTLS 3 (REMOTE 11.4): the host's CA certificates, with the server's name checked.
 namespace agentspeed::relay::net {
 
 // REMOTE 11.4: the first that exists is the host's bundle.
@@ -59,7 +58,7 @@ public:
     TlsStream(const TlsStream&) = delete;
     TlsStream& operator=(const TlsStream&) = delete;
 
-    // `ca` null: any certificate (loopback only). Otherwise the chain must lead to `ca` and name `host`.
+    // The certificate chain must lead to `ca` and name `host`; null `ca` is rejected.
     Io handshake(const std::string& host, const CaChain* ca);
     Io write(std::string_view bytes) override;
     Io read(char* buffer, std::size_t capacity, std::size_t& received) override;

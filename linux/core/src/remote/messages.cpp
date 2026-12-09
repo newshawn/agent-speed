@@ -34,8 +34,8 @@ bool RemoteTool::operator==(const RemoteTool& o) const {
 namespace quotas {
 
 const std::vector<SourceKind>& hostSources() {
-    static const std::vector<SourceKind> kSources = {SourceKind::Codex,  SourceKind::ClaudeCode, SourceKind::Gemini, SourceKind::Antigravity,
-                                                     SourceKind::Kimi,   SourceKind::GrokBuild,  SourceKind::Droid};
+    static const std::vector<SourceKind> kSources = {SourceKind::Codex, SourceKind::ClaudeCode, SourceKind::Kimi, SourceKind::GrokBuild,
+                                                     SourceKind::Droid};
     return kSources;
 }
 

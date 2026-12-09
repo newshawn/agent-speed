@@ -70,22 +70,22 @@ quota::http::Response fetch(const quota::http::Request& request, const ClientOpt
     } wiped{*bytes};
 
     std::shared_ptr<CaChain> ca;
-    if (url->tls && !request.loopback) {
+    if (url->tls) {
         ca = CaChain::load(options.caBundles.empty() ? defaultCaBundles() : options.caBundles);
         if (!ca) return finish(Failure::NoCertificates);
     }
-    const auto timeout = std::chrono::milliseconds(request.loopback ? options.loopbackTimeoutMs : options.timeoutMs);
+    const auto timeout = std::chrono::milliseconds(options.timeoutMs);
     const auto deadline = std::chrono::steady_clock::now() + timeout;
 
     Socket socket;
-    const auto route = request.loopback ? ProxyRoute{} : proxyFor(url->host, url->port, options.variable);
+    const auto route = proxyFor(url->host, url->port, options.variable);
     if (route.kind == ProxyRoute::Kind::Unusable) return finish(Failure::Network);
     if (route.kind == ProxyRoute::Kind::Proxy) {
         if (const auto io = socket.connect(route.host, route.port, deadline, cancelFd); io != Io::Ok) return finish(failureOf(io));
         bool refused = false;
         if (const auto io = openTunnel(socket, *url, options, deadline, cancelFd, refused); io != Io::Ok) return finish(failureOf(io));
     } else {
-        auto target = !request.loopback && options.connectTo ? options.connectTo(url->host, url->port) : std::nullopt;
+        auto target = options.connectTo ? options.connectTo(url->host, url->port) : std::nullopt;
         const auto host = target ? target->first : url->host;
         const auto port = target ? target->second : url->port;
         if (const auto io = socket.connect(host, port, deadline, cancelFd); io != Io::Ok) return finish(failureOf(io));

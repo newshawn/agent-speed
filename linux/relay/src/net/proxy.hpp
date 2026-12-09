@@ -6,7 +6,7 @@
 #include <string_view>
 
 // REMOTE 11.4 Proxy: `https_proxy`, else `HTTPS_PROXY`, from the SSH command's environment, an `http://host:port` proxy
-// asked with `CONNECT`, unless `no_proxy` (else `NO_PROXY`) lists the host. The loopback route never uses one.
+// asked with `CONNECT`, unless `no_proxy` (else `NO_PROXY`) lists the host.
 namespace agentspeed::relay::net {
 
 using Variable = std::function<std::optional<std::string>(std::string_view)>;

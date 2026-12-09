@@ -24,7 +24,7 @@ namespace {
 
 constexpr std::int64_t kNow = 1794338773000;
 const std::string kHost = "8C0D6B0A-1111-4222-8333-444455556666";
-const std::vector<std::string> kVendorHosts = {"api.kimi.com", "cloudcode-pa.googleapis.com", "api.factory.ai", "cli-chat-proxy.grok.com"};
+const std::vector<std::string> kVendorHosts = {"api.kimi.com", "api.factory.ai", "cli-chat-proxy.grok.com"};
 
 const TestPki& pki() {
     static const TestPki made = makePki(kVendorHosts);
@@ -64,25 +64,16 @@ std::vector<std::string> headerNames(const std::string& request) {
 std::optional<std::string> vendorAnswer(const std::string& request) {
     const auto line = requestLine(request);
     if (line == "GET /coding/v1/usages HTTP/1.1") return answer(200, body("kimiCurrent"));
-    if (line == "POST /v1internal:loadCodeAssist HTTP/1.1") return answer(200, body("geminiProject"));
-    if (line == "POST /v1internal:retrieveUserQuota HTTP/1.1") return answer(200, body("gemini"));
     if (line == "GET /api/billing/limits HTTP/1.1") return answer(200, body("droid"));
     if (line == "GET /v1/billing?format=credits HTTP/1.1") return answer(200, body("grokApi"));
     return answer(404, "{}");
 }
-
-class FakeLocator final : public quota::AntigravityLocator {
-public:
-    std::vector<quota::AntigravityServer> list;
-    std::vector<quota::AntigravityServer> servers() override { return list; }
-};
 
 class Rig {
 public:
     quota2_test::TempHome home;
     std::set<SourceKind> running;
     std::shared_ptr<quota2_test::CountingFiles> files = std::make_shared<quota2_test::CountingFiles>();
-    std::shared_ptr<FakeLocator> antigravity = std::make_shared<FakeLocator>();
     net::ClientOptions client;
     std::unique_ptr<QuotaSession> session;
     // The host's wall clock.
@@ -119,7 +110,6 @@ public:
         options.self = AGENTSPEED_RELAY_BINARY;
         options.client = client;
         options.running = [this] { return running; };
-        options.antigravity = antigravity;
         session = std::make_unique<QuotaSession>(*out_, std::move(enabled), std::move(options), [this] { return now; });
     }
 
@@ -189,7 +179,6 @@ public:
 
     void writeCredentials() const {
         home.write(".kimi-code/credentials/kimi-code.json", R"({"access_token":"kimi-token","expires_at":4102444000,"refresh_token":"never"})");
-        home.write(".gemini/oauth_creds.json", R"({"access_token":"gemini-token","expiry_date":4102444000000})");
         home.write(".factory/.env", "FACTORY_API_KEY=fk-test\n");
         home.write(".grok/auth.json", R"({"https://auth.x.ai":{"key":"grok-token","expires_at":"2099-12-31T00:00:00Z"}})");
     }
@@ -263,15 +252,10 @@ std::string codexRateLimits(const std::string& plan) {
 
 TEST(RelayQuotaSession, VendorFixturesThroughTheRelaysReadersAndClient) {
     StubServer vendors(vendorAnswer, &pki().leaf);
-    StubServer language([](const std::string& request) -> std::optional<std::string> {
-        if (requestLine(request).find("RetrieveUserQuotaSummary") != std::string::npos) return answer(200, body("antigravity"));
-        return answer(404, "{}");
-    }, &pki().selfSigned);
     Rig rig;
     rig.writeCredentials();
     rig.routeTo(vendors.port());
-    rig.antigravity->list = {quota::antigravityServer(4242, {{"https", language.port(), std::string("csrf-1")}})};
-    const std::set<SourceKind> sources = {SourceKind::GrokBuild, SourceKind::Kimi, SourceKind::Gemini, SourceKind::Droid, SourceKind::Antigravity};
+    const std::set<SourceKind> sources = {SourceKind::GrokBuild, SourceKind::Kimi, SourceKind::Droid};
     rig.running = sources;
     rig.start(sources);
     rig.configure(sources, true, true, fixtureSalt());
@@ -283,11 +267,9 @@ TEST(RelayQuotaSession, VendorFixturesThroughTheRelaysReadersAndClient) {
     })) << rig.dump();
 
     quota2_test::expectWindows(rig.last(SourceKind::Kimi)->snapshot.windows, vendorCase("kimiCurrent")["expected"]);
-    quota2_test::expectWindows(rig.last(SourceKind::Gemini)->snapshot.windows, vendorCase("gemini")["expected"]);
     quota2_test::expectWindows(rig.last(SourceKind::Droid)->snapshot.windows, vendorCase("droid")["expected"]);
     // The live answer is newer than the log's line (QUOTAS 9.2: the newer wins).
     quota2_test::expectWindows(rig.last(SourceKind::GrokBuild)->snapshot.windows, vendorCase("grokApi")["expected"]);
-    quota2_test::expectWindows(rig.last(SourceKind::Antigravity)->snapshot.windows, vendorCase("antigravity")["expected"]);
     for (const auto source : sources) {
         SCOPED_TRACE(std::string(sourceId(source)));
         expectHealthy(*rig.last(source));
@@ -302,7 +284,7 @@ TEST(RelayQuotaSession, VendorFixturesThroughTheRelaysReadersAndClient) {
     // Exactly the headers QUOTAS 9 lists, the host's own credentials, and nothing else.
     std::map<std::string, std::string> byLine;
     for (const auto& request : vendors.requests()) byLine[requestLine(request)] = request;
-    ASSERT_EQ(byLine.size(), 5u);
+    ASSERT_EQ(byLine.size(), 3u);
     const auto& kimi = byLine["GET /coding/v1/usages HTTP/1.1"];
     EXPECT_EQ(headerNames(kimi), (std::vector<std::string>{"Host", "User-Agent", "Accept", "Authorization", "Connection"}));
     EXPECT_EQ(headerOf(kimi, "Host"), "api.kimi.com");
@@ -311,33 +293,22 @@ TEST(RelayQuotaSession, VendorFixturesThroughTheRelaysReadersAndClient) {
     EXPECT_EQ(headerOf(byLine["GET /api/billing/limits HTTP/1.1"], "Authorization"), "Bearer fk-test");
     EXPECT_EQ(headerOf(byLine["GET /v1/billing?format=credits HTTP/1.1"], "Authorization"), "Bearer grok-token");
     EXPECT_EQ(headerOf(byLine["GET /v1/billing?format=credits HTTP/1.1"], "x-xai-token-auth"), "xai-grok-cli");
-    const auto& quotaRequest = byLine["POST /v1internal:retrieveUserQuota HTTP/1.1"];
-    EXPECT_EQ(headerOf(quotaRequest, "Authorization"), "Bearer gemini-token");
-    EXPECT_EQ(quotaRequest.substr(quotaRequest.find("\r\n\r\n") + 4), R"({"project":"proj-123"})");
-    ASSERT_EQ(language.requests().size(), 1u);
-    EXPECT_EQ(headerOf(language.requests()[0], "X-Codeium-Csrf-Token"), "csrf-1");
-    EXPECT_EQ(headerOf(language.requests()[0], "Host"), "127.0.0.1:" + std::to_string(language.port()));
     for (const auto& request : vendors.requests()) EXPECT_EQ(request.find("never"), std::string::npos) << "a refresh token is never sent";
 }
 
-TEST(RelayQuotaSession, LegacyAnswersAndTheLanguageServersStatusCall) {
+TEST(RelayQuotaSession, LegacyKimiAnswerAndIgnoresAntigravityAndGemini) {
     StubServer vendors([](const std::string&) { return answer(200, body("kimiLegacy")); }, &pki().leaf);
-    StubServer language([](const std::string& request) -> std::optional<std::string> {
-        if (requestLine(request).find("GetUserStatus") != std::string::npos) return answer(200, body("antigravityStatus"));
-        return answer(404, "{}");
-    }, nullptr);
     Rig rig;
     rig.writeCredentials();
     rig.routeTo(vendors.port());
-    rig.antigravity->list = {quota::antigravityServer(7, {{"http", language.port(), std::nullopt}})};
-    rig.running = {SourceKind::Kimi, SourceKind::Antigravity};
+    rig.running = {SourceKind::Kimi, SourceKind::Antigravity, SourceKind::Gemini};
     rig.start(rig.running);
     rig.configure(rig.running, true);
-    ASSERT_TRUE(rig.runUntil([&] { return rig.hasWindows(SourceKind::Kimi) && rig.hasWindows(SourceKind::Antigravity); })) << rig.dump();
+    ASSERT_TRUE(rig.runUntil([&] { return rig.hasWindows(SourceKind::Kimi); })) << rig.dump();
+    rig.settle();
     quota2_test::expectWindows(rig.last(SourceKind::Kimi)->snapshot.windows, vendorCase("kimiLegacy")["expected"]);
-    quota2_test::expectWindows(rig.last(SourceKind::Antigravity)->snapshot.windows, vendorCase("antigravityStatus")["expected"]);
-    ASSERT_EQ(language.requests().size(), 2u);
-    EXPECT_EQ(headerOf(language.requests()[0], "X-Codeium-Csrf-Token"), "");
+    EXPECT_TRUE(rig.reports(SourceKind::Antigravity).empty());
+    EXPECT_TRUE(rig.reports(SourceKind::Gemini).empty());
 }
 
 TEST(RelayQuotaSession, GrokBuildsLogNeedsNoNetwork) {

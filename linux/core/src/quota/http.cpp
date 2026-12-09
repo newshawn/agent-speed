@@ -10,12 +10,11 @@ namespace agentspeed::quota::http {
 
 namespace {
 
-constexpr std::array<std::string_view, 8> kHosts = {
-    "cli-chat-proxy.grok.com", "api.kimi.com", "cloudcode-pa.googleapis.com", "api.factory.ai",
-    "api.z.ai",                "open.bigmodel.cn", "qoder.com",           "qoder.com.cn",
+constexpr std::array<std::string_view, 7> kHosts = {
+    "cli-chat-proxy.grok.com", "api.kimi.com",   "api.factory.ai", "api.z.ai",
+    "open.bigmodel.cn",        "qoder.com",      "qoder.com.cn",
 };
 constexpr std::string_view kWorkBuddyHost = "www.workbuddy.cn";
-constexpr std::string_view kLoopback = "127.0.0.1";
 
 bool startsWith(std::string_view text, std::string_view prefix) { return text.substr(0, prefix.size()) == prefix; }
 
@@ -92,14 +91,9 @@ std::optional<std::string> hostOf(std::string_view url) {
 }
 
 bool permitted(const Request& request) {
+    if (!startsWith(request.url, "https://")) return false;
     const auto host = hostOf(request.url);
     if (!host) return false;
-    if (request.loopback) {
-        if (*host != kLoopback) return false;
-        const auto rest = request.url.substr(request.url.find("//") + 2);
-        return rest.find(':') != std::string::npos && rest.find(':') < rest.find('/');
-    }
-    if (!startsWith(request.url, "https://")) return false;
     const auto rest = std::string_view(request.url).substr(8);
     const auto authority = rest.substr(0, rest.find_first_of("/?#"));
     if (authority.find(':') != std::string_view::npos) return false;

@@ -106,7 +106,6 @@ void QuotaSession::build() {
     transport_ = std::make_unique<RelayTransport>(std::move(client));
     quota::VendorServiceOptions vendorOptions;
     vendorOptions.available = quota::hostRoutes();
-    vendorOptions.antigravity = options_.antigravity;
     static quota::NoSecrets noSecrets;
     vendors_ = std::make_unique<quota::VendorService>(options_.vendors ? *options_.vendors : quota::VendorEnvironment::system(), *transport_,
                                                       noSecrets, std::move(vendorOptions));

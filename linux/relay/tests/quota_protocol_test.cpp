@@ -76,8 +76,7 @@ TEST(RelayQuotaProtocol, DecodesTheConfigOfStartAndOfAQuotaLine) {
     const auto config = configOf(R"({"t":"quota","config":{"sources":["grokBuild","gemini","droid","antigravity","claudeCode"],)"
                                  R"("network":false,"grokLive":true,"claudeBridge":false,"later":1}})");
     ASSERT_TRUE(config);
-    EXPECT_EQ(config->sources, (std::set<SourceKind>{SourceKind::ClaudeCode, SourceKind::Gemini, SourceKind::Antigravity,
-                                                     SourceKind::GrokBuild, SourceKind::Droid}));
+    EXPECT_EQ(config->sources, (std::set<SourceKind>{SourceKind::ClaudeCode, SourceKind::GrokBuild, SourceKind::Droid}));
     EXPECT_TRUE(config->grokLive);
 }
 
@@ -151,7 +150,7 @@ TEST(RelayQuotaProtocol, TheAppReadsTheAccountPlanAndTier) {
 
 TEST(RelayQuotaProtocol, KeepsOnlySourcesAHostReads) {
     const auto config = configOf(R"({"t":"quota","config":{"sources":["claudeDesktop","devin","zcode","qoder","qoderCli",)"
-                                 R"("workbuddy","someFutureSource","kimi"],"network":true,"grokLive":false,"claudeBridge":false}})");
+                                 R"("workbuddy","gemini","antigravity","someFutureSource","kimi"],"network":true,"grokLive":false,"claudeBridge":false}})");
     ASSERT_TRUE(config);
     EXPECT_EQ(config->sources, std::set<SourceKind>{SourceKind::Kimi});
 }
@@ -172,11 +171,11 @@ TEST(RelayQuotaProtocol, TheAppReadsAQuotaLineAsWritten) {
                      quota::makeWindow(quota::Kind::SevenDay, 41.25, std::nullopt, std::string("Claude/GPT")),
                      quota::makeWindow(quota::Kind::Other, 7, 1794400000000, std::nullopt, 1440),
                      quota::makeWindow(quota::Kind::Credits, 3, std::nullopt)},
-                    SourceKind::Antigravity);
+                    SourceKind::Kimi);
     r.running = false;
     r.status = remote::HostQuota::Status::Denied;
     const auto line = quotaLine(r);
-    EXPECT_EQ(line.rfind(R"({"t":"quota","q":{"source":"antigravity","observedMs":1794338773000,"windows":[)", 0), 0u) << line;
+    EXPECT_EQ(line.rfind(R"({"t":"quota","q":{"source":"kimi","observedMs":1794338773000,"windows":[)", 0), 0u) << line;
     const auto message = decoded(line);
     const auto* q = std::get_if<remote::HostQuota>(&message);
     ASSERT_TRUE(q);

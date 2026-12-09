@@ -32,10 +32,8 @@ std::string VendorService::hostOf(VendorRoute route, const VendorInputs& in) con
     switch (route) {
         case VendorRoute::GrokBuild:
         case VendorRoute::GrokBuildLive: return std::string(requests::hosts::kGrok);
-        case VendorRoute::Devin:
-        case VendorRoute::Antigravity: return std::string(requests::hosts::kLoopback);
+        case VendorRoute::Devin: return {};
         case VendorRoute::Kimi: return std::string(requests::hosts::kKimi);
-        case VendorRoute::Gemini: return std::string(requests::hosts::kGemini);
         case VendorRoute::Droid: return std::string(requests::hosts::kFactory);
         case VendorRoute::Zcode: return std::string(requests::zaiHost(in.zcodeRegion));
         case VendorRoute::Qoder: return std::string(requests::hosts::kQoder);
@@ -47,7 +45,6 @@ std::string VendorService::hostOf(VendorRoute route, const VendorInputs& in) con
 bool VendorService::asks(VendorRoute route, const VendorInputs& in) const {
     if (in.dashboardOpen) return true;
     if (route == VendorRoute::Qoder) return in.running.count(SourceKind::Qoder) || in.running.count(SourceKind::QoderCli);
-    if (route == VendorRoute::Antigravity && antigravityRuns_) return true;
     return in.running.count(vendorRouteSource(route)) > 0;
 }
 
@@ -58,7 +55,6 @@ bool VendorService::gate(VendorRoute route, const VendorInputs& in, const Creden
     if (st.account && *st.account != credential.account) {
         st.reading.snapshot.reset();
         st.reading.status.reset();
-        st.geminiProject.reset();
     }
     st.account = credential.account;
     const std::string where = host ? *host : hostOf(route, in);
@@ -101,11 +97,9 @@ void VendorService::plan(VendorRoute route, const VendorInputs& in) {
     }
     switch (route) {
         case VendorRoute::GrokBuildLive:
-        case VendorRoute::Kimi:
-        case VendorRoute::Gemini: planFileToken(route, in); break;
+        case VendorRoute::Kimi: planFileToken(route, in); break;
         case VendorRoute::Droid: planDroid(in); break;
         case VendorRoute::Zcode: planZcode(in); break;
-        case VendorRoute::Antigravity: planAntigravity(in); break;
         case VendorRoute::Qoder:
         case VendorRoute::WorkBuddy: planBrowser(route, in); break;
         case VendorRoute::GrokBuild:
@@ -113,7 +107,7 @@ void VendorService::plan(VendorRoute route, const VendorInputs& in) {
     }
 }
 
-// Grok live, Kimi, Gemini: the sign-in file is read when it changed (for the signed-in state: only its fingerprint and
+// Grok live, Kimi: the sign-in file is read when it changed (for the signed-in state: only its fingerprint and
 // expiry are kept) and right before a request.
 void VendorService::planFileToken(VendorRoute route, const VendorInputs& in) {
     auto& st = state(route);
@@ -121,20 +115,13 @@ void VendorService::planFileToken(VendorRoute route, const VendorInputs& in) {
     std::optional<std::string> path;
     std::optional<Token> (*parse)(std::string_view) = nullptr;
     std::int64_t margin = 0;
-    switch (route) {
-        case VendorRoute::GrokBuildLive:
-            path = grokCredentialFile(env_);
-            parse = grokToken;
-            margin = kGrokExpiryMarginMs;
-            break;
-        case VendorRoute::Kimi:
-            path = kimiCredentialFile(env_);
-            parse = kimiToken;
-            break;
-        default:
-            path = geminiCredentialFile(env_);
-            parse = geminiToken;
-            break;
+    if (route == VendorRoute::GrokBuildLive) {
+        path = grokCredentialFile(env_);
+        parse = grokToken;
+        margin = kGrokExpiryMarginMs;
+    } else {
+        path = kimiCredentialFile(env_);
+        parse = kimiToken;
     }
     const auto info = path ? files.stat(*path) : std::nullopt;
     if (!info || !info->regular) {
@@ -183,11 +170,7 @@ void VendorService::planFileToken(VendorRoute route, const VendorInputs& in) {
     base.host = hostOf(route, in);
     st.inFlight = true;
     const fetch::Context context{&transport_, inbox_};
-    if (route == VendorRoute::Gemini) {
-        std::optional<std::optional<std::string>> known;
-        if (st.geminiProject && st.geminiProject->first == credential.account) known = st.geminiProject->second;
-        fetch::gemini(context, std::move(base), token->value.value(), std::move(known));
-    } else if (route == VendorRoute::Kimi) {
+    if (route == VendorRoute::Kimi) {
         fetch::single(context, std::move(base), requests::kimiUsages(token->value.value()),
                       [](const json::Value& body, std::int64_t) { return std::optional(vendors::kimiWindows(body)); });
     } else {
@@ -283,68 +266,6 @@ void VendorService::planZcode(const VendorInputs& in) {
     st.inFlight = true;
     fetch::single(fetch::Context{&transport_, inbox_}, std::move(base), requests::zaiLimits(key.value(), in.zcodeRegion),
                   [](const json::Value& body, std::int64_t nowMs) { return vendors::zaiWindows(body, nowMs); });
-}
-
-// Antigravity: the servers are looked for only when a request could go out. When none gives windows, agy's usage
-// report runs instead (QUOTAS 9.4), where this service has one, while a user's agy runs or the dashboard is open and a
-// binary exists; without it, a round with no server asks nothing, as before.
-void VendorService::planAntigravity(const VendorInputs& in) {
-    auto& st = state(VendorRoute::Antigravity);
-    if (!in.networkEnabled) {
-        st.reading.status = statusOf(VendorStatusKind::NetworkOff);
-        return;
-    }
-    if (!in.dashboardOpen && !in.running.count(SourceKind::Antigravity)) {
-        antigravityRuns_ = false;
-        st.reading.status = statusOf(VendorStatusKind::NotRunning);
-        return;
-    }
-    if (!st.cadence.waited(in.nowMs)) return;
-    auto& locator = antigravity();
-    auto servers = locator.servers();
-    const bool agyRuns = locator.agyRuns();
-    antigravityRuns_ = !servers.empty() || agyRuns;
-    std::set<std::int64_t> pids;
-    for (const auto& server : servers) pids.insert(server.pid);
-    for (auto it = forgottenTokens_.begin(); it != forgottenTokens_.end();) it = pids.count(*it) ? std::next(it) : forgottenTokens_.erase(it);
-    std::shared_ptr<AgyReport> report;
-    if (options_.agyReport && (in.dashboardOpen || agyRuns) && options_.agyReport->available()) report = options_.agyReport;
-    if (servers.empty() && !report) {
-        st.reading.status = statusOf(VendorStatusKind::NotRunning);
-        st.reading.signedIn = false;
-        return;
-    }
-    // The report alone keeps one credential of its own; with servers, theirs.
-    std::string identity = servers.empty() ? "agy -p /usage" : "";
-    for (auto& server : servers) {
-        identity += std::to_string(server.pid) + ":";
-        for (auto& endpoint : server.endpoints) {
-            if (forgottenTokens_.count(server.pid) && endpoint.token) {
-                wipe(*endpoint.token);
-                endpoint.token.reset();
-            }
-            identity += endpoint.scheme + std::to_string(endpoint.port) + endpoint.token.value_or("") + ",";
-        }
-        identity += ";";
-    }
-    // A refusal recorded in a round that could not run the report does not stop one that can (QUOTAS 9.4).
-    if (report) identity += "|report";
-    const CredentialId credential{fingerprintOf(identity), 0};
-    wipe(identity);
-    if (!gate(VendorRoute::Antigravity, in, credential, st)) return;
-    FetchResult base;
-    base.route = VendorRoute::Antigravity;
-    base.generation = generations_[VendorRoute::Antigravity];
-    base.credential = credential;
-    base.startedMs = in.nowMs;
-    base.host = std::string(requests::hosts::kLoopback);
-    st.inFlight = true;
-    const fetch::Context context{&transport_, inbox_};
-    if (servers.empty()) {
-        fetch::agyReport(context, std::move(base), report);
-    } else {
-        fetch::antigravity(context, std::move(base), std::move(servers), std::move(report));
-    }
 }
 
 // Qoder, WorkBuddy: the browser is read only when a request is due: every 5 minutes, 15 after a failure or a refusal

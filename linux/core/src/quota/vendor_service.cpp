@@ -24,9 +24,7 @@ std::string_view vendorRouteId(VendorRoute route) {
         case VendorRoute::GrokBuild: return "grokBuild";
         case VendorRoute::GrokBuildLive: return "grokBuildLive";
         case VendorRoute::Devin: return "devin";
-        case VendorRoute::Antigravity: return "antigravity";
         case VendorRoute::Kimi: return "kimi";
-        case VendorRoute::Gemini: return "gemini";
         case VendorRoute::Droid: return "droid";
         case VendorRoute::Zcode: return "zcode";
         case VendorRoute::Qoder: return "qoder";
@@ -40,9 +38,7 @@ SourceKind vendorRouteSource(VendorRoute route) {
         case VendorRoute::GrokBuild:
         case VendorRoute::GrokBuildLive: return SourceKind::GrokBuild;
         case VendorRoute::Devin: return SourceKind::Devin;
-        case VendorRoute::Antigravity: return SourceKind::Antigravity;
         case VendorRoute::Kimi: return SourceKind::Kimi;
-        case VendorRoute::Gemini: return SourceKind::Gemini;
         case VendorRoute::Droid: return SourceKind::Droid;
         case VendorRoute::Zcode: return SourceKind::ZCode;
         case VendorRoute::Qoder: return SourceKind::Qoder;
@@ -56,8 +52,7 @@ bool isLocalRoute(VendorRoute route) { return route == VendorRoute::GrokBuild ||
 bool readsBrowser(VendorRoute route) { return route == VendorRoute::Qoder || route == VendorRoute::WorkBuddy; }
 
 std::set<VendorRoute> hostRoutes() {
-    return {VendorRoute::GrokBuild, VendorRoute::GrokBuildLive, VendorRoute::Antigravity, VendorRoute::Kimi,
-            VendorRoute::Gemini, VendorRoute::Droid};
+    return {VendorRoute::GrokBuild, VendorRoute::GrokBuildLive, VendorRoute::Kimi, VendorRoute::Droid};
 }
 
 std::set<VendorRoute> activeRoutes(const VendorInputs& in) {
@@ -115,7 +110,7 @@ bool VendorReadings::signedIn(SourceKind source) const {
 }
 
 bool VendorReadings::runs(SourceKind source) const {
-    return running.count(source) > 0 || (source == SourceKind::Antigravity && antigravityRuns);
+    return running.count(source) > 0;
 }
 
 std::optional<VendorStatus> VendorReadings::status(VendorRoute route) const {
@@ -128,9 +123,7 @@ std::optional<VendorStatus> VendorReadings::status(SourceKind source) const {
     switch (source) {
         case SourceKind::GrokBuild: return status(VendorRoute::GrokBuild);
         case SourceKind::Devin: return status(VendorRoute::Devin);
-        case SourceKind::Antigravity: return status(VendorRoute::Antigravity);
         case SourceKind::Kimi: return status(VendorRoute::Kimi);
-        case SourceKind::Gemini: return status(VendorRoute::Gemini);
         case SourceKind::Droid: return status(VendorRoute::Droid);
         case SourceKind::ZCode: return status(VendorRoute::Zcode);
         case SourceKind::Qoder:
@@ -165,20 +158,11 @@ cookies::SessionReader& VendorService::browser() {
     return *options_.browser;
 }
 
-AntigravityLocator& VendorService::antigravity() {
-    if (!options_.antigravity) options_.antigravity = std::make_shared<ProcAntigravityLocator>(env_);
-    return *options_.antigravity;
-}
-
 void VendorService::forget(VendorRoute route) {
     states_.erase(route);
     ++generations_[route];
     if (route == VendorRoute::GrokBuild) grokLog_ = GrokLogReader();
     if (route == VendorRoute::Devin) devin_ = DevinPlanReader();
-    if (route == VendorRoute::Antigravity) {
-        antigravityRuns_ = false;
-        forgottenTokens_.clear();
-    }
 }
 
 void VendorService::zcodeKeyChanged() {
@@ -268,8 +252,6 @@ void VendorService::apply(FetchResult result) {
     if (st.account && *st.account != result.credential.account) return;
     st.account = result.credential.account;
     st.cadence.record(result.outcome, result.startedMs, result.credential);
-    if (result.geminiProject) st.geminiProject = std::make_pair(result.credential.account, *result.geminiProject);
-    forgottenTokens_.insert(result.forgetTokens.begin(), result.forgetTokens.end());
     const std::string host = st.reading.host.value_or(result.host);
     const bool browserRoute = readsBrowser(result.route);
     switch (result.outcome) {
@@ -277,16 +259,15 @@ void VendorService::apply(FetchResult result) {
             const std::int64_t observed = result.observedMs.value_or(result.startedMs);
             st.reading.snapshot = Snapshot{vendorRouteSource(result.route), observed, std::move(result.windows)};
             st.reading.status = VendorStatus{VendorStatusKind::Ok, observed, {}};
-            if (result.route == VendorRoute::Antigravity || browserRoute) st.reading.signedIn = true;
+            if (browserRoute) st.reading.signedIn = true;
             break;
         }
         case Cadence::Outcome::Denied:
             st.reading.status = VendorStatus{VendorStatusKind::Denied, 0, host};
-            if (result.route == VendorRoute::Antigravity || browserRoute) st.reading.signedIn = false;
+            if (browserRoute) st.reading.signedIn = false;
             break;
         case Cadence::Outcome::Failure:
             st.reading.status = VendorStatus{result.noCertificates ? VendorStatusKind::NoCertificates : VendorStatusKind::Failed, 0, host};
-            if (result.route == VendorRoute::Antigravity) st.reading.signedIn = false;
             break;
     }
     if (result.outcome != Cadence::Outcome::Success && options_.log) options_.log(host, result.status);
@@ -295,7 +276,6 @@ void VendorService::apply(FetchResult result) {
 void VendorService::rebuild() {
     VendorReadings next;
     for (const auto& [route, st] : states_) next.routes[route] = st->reading;
-    next.antigravityRuns = antigravityRuns_;
     next.running = inputs_.running;
     readings_ = std::move(next);
 }

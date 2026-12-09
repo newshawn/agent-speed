@@ -13,8 +13,6 @@
 #include "agentspeed/model.hpp"
 #include "agentspeed/quota/cookies/reader.hpp"
 #include "agentspeed/quota/http.hpp"
-#include "agentspeed/quota/routes/agy_report.hpp"
-#include "agentspeed/quota/routes/antigravity.hpp"
 #include "agentspeed/quota/routes/cadence.hpp"
 #include "agentspeed/quota/routes/environment.hpp"
 #include "agentspeed/quota/routes/local.hpp"
@@ -22,22 +20,20 @@
 #include "agentspeed/quota/secrets.hpp"
 #include "agentspeed/quota/window.hpp"
 
-// QUOTAS 9: the phase 2 readers behind one service. Local files when they change (checked every 60 s), the loopback
-// language server (else agy's own usage report), and the vendor requests with the agents' own sign-ins, the user's
-// ZCode key and the browser's session, each under the rules of 9.1 and NETWORK 9. Credentials are read right before
-// their request and live only inside it.
+// QUOTAS 9: the phase 2 readers behind one service. Local files when they change (checked every 60 s), and the vendor
+// requests with the agents' own sign-ins, the user's ZCode key and the browser's session, each under the rules of 9.1
+// and NETWORK 9. Credentials are read right before their request and live only inside it.
 //
 // Threading: every call, and the transport's completions, on one thread (the app's quota worker; the relay's loop).
-// A completion is queued and applied by the next `tick`; `wake` asks for that tick soon (agy's report calls it from its
-// own thread).
+// A completion is queued and applied by the next `tick`; `wake` asks for that tick soon.
 namespace agentspeed::quota {
 
 // One reader per switch. Grok Build's log and its live request share the `grokBuild` snapshot (the newer wins);
 // Qoder's one account serves both Qoder sources.
-enum class VendorRoute : std::uint8_t { GrokBuild, GrokBuildLive, Devin, Antigravity, Kimi, Gemini, Droid, Zcode, Qoder, WorkBuddy };
-inline constexpr std::array<VendorRoute, 10> kVendorRoutes = {
-    VendorRoute::GrokBuild, VendorRoute::GrokBuildLive, VendorRoute::Devin, VendorRoute::Antigravity, VendorRoute::Kimi,
-    VendorRoute::Gemini,    VendorRoute::Droid,         VendorRoute::Zcode, VendorRoute::Qoder,       VendorRoute::WorkBuddy,
+enum class VendorRoute : std::uint8_t { GrokBuild, GrokBuildLive, Devin, Kimi, Droid, Zcode, Qoder, WorkBuddy };
+inline constexpr std::array<VendorRoute, 8> kVendorRoutes = {
+    VendorRoute::GrokBuild, VendorRoute::GrokBuildLive, VendorRoute::Devin, VendorRoute::Kimi,
+    VendorRoute::Droid,     VendorRoute::Zcode,         VendorRoute::Qoder, VendorRoute::WorkBuddy,
 };
 std::string_view vendorRouteId(VendorRoute route);
 SourceKind vendorRouteSource(VendorRoute route);
@@ -45,7 +41,7 @@ SourceKind vendorRouteSource(VendorRoute route);
 bool isLocalRoute(VendorRoute route);
 // The browser's session (QUOTAS 9.10): off by default, on only after the user agreed.
 bool readsBrowser(VendorRoute route);
-// The CLI routes a remote host reads itself (REMOTE 11): Grok Build (log and live), Antigravity, Kimi, Gemini, Droid.
+// The CLI routes a remote host reads itself (REMOTE 11): Grok Build (log and live), Kimi, Droid.
 std::set<VendorRoute> hostRoutes();
 
 // What a round may do.
@@ -87,8 +83,6 @@ struct RouteReading {
 
 struct VendorReadings {
     std::map<VendorRoute, RouteReading> routes;
-    // An Antigravity language server or a user's `agy` runs (QUOTAS 9.4 Runs).
-    bool antigravityRuns = false;
     std::set<SourceKind> running;
     bool operator==(const VendorReadings&) const = default;
 
@@ -106,10 +100,6 @@ struct VendorServiceOptions {
     std::set<VendorRoute> available{kVendorRoutes.begin(), kVendorRoutes.end()};
     // Null: the real readers.
     std::shared_ptr<cookies::SessionReader> browser;
-    std::shared_ptr<AntigravityLocator> antigravity;
-    // agy's usage report when no Antigravity server gives windows (QUOTAS 9.4): the app's alone; null runs none (a
-    // remote host, REMOTE 11).
-    std::shared_ptr<AgyReport> agyReport;
     // A completion is waiting for `tick` (may be called inside `tick` with a synchronous transport).
     std::function<void()> wake;
     // A failed request: its host and status (0 without an answer). Nothing else is ever logged.
@@ -152,7 +142,6 @@ private:
     void planFileToken(VendorRoute route, const VendorInputs& in);
     void planDroid(const VendorInputs& in);
     void planZcode(const VendorInputs& in);
-    void planAntigravity(const VendorInputs& in);
     void planBrowser(VendorRoute route, const VendorInputs& in);
     bool gate(VendorRoute route, const VendorInputs& in, const CredentialId& credential, RouteState& state,
               std::optional<std::string> host = std::nullopt);
@@ -164,7 +153,6 @@ private:
     void rebuild();
     RouteState& state(VendorRoute route);
     cookies::SessionReader& browser();
-    AntigravityLocator& antigravity();
 
     VendorEnvironment env_;
     http::Transport& transport_;
@@ -177,8 +165,6 @@ private:
     GrokLogReader grokLog_;
     DevinPlanReader devin_;
     std::optional<std::int64_t> localCheckedMs_;
-    std::set<std::int64_t> forgottenTokens_;
-    bool antigravityRuns_ = false;
     bool zcodeRefused_ = false;
     std::optional<requests::ZaiRegion> zcodeRegion_;
     VendorInputs inputs_;

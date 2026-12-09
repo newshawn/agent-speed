@@ -7830,18 +7830,6 @@
     "en": "Reads the plan Devin Desktop caches on this computer when it starts, with no network; CLI-only users have none.",
     "ja": "Devin デスクトップ版が起動時にこのコンピュータに保存するプラン情報を読み取ります。通信はしません。CLI だけを使っている場合はデータがありません。"
   },
-  "settings.quota.antigravity": {
-    "zh-Hant": "顯示 Antigravity 額度",
-    "zh-Hans": "显示 Antigravity 额度",
-    "en": "Show Antigravity quota",
-    "ja": "Antigravity の利用枠を表示"
-  },
-  "settings.quota.antigravity.hint": {
-    "zh-Hant": "只詢問本機正在執行的 Antigravity 語言伺服器，不會啟動 Antigravity。",
-    "zh-Hans": "只询问本机正在运行的 Antigravity 语言服务器，不会启动 Antigravity。",
-    "en": "Asks only the Antigravity language server already running on this computer; never starts Antigravity.",
-    "ja": "このコンピュータで動作中の Antigravity 言語サーバーにだけ問い合わせます。Antigravity を起動することはありません。"
-  },
   "settings.quota.kimi": {
     "zh-Hant": "顯示 Kimi Code 額度",
     "zh-Hans": "显示 Kimi Code 额度",
@@ -7853,18 +7841,6 @@
     "zh-Hans": "用 Kimi Code CLI 自己的登录向 api.kimi.com 查询；只读取登录，不会刷新它。",
     "en": "Asks api.kimi.com with the Kimi Code CLI's own sign-in, which is only read, never refreshed.",
     "ja": "Kimi Code CLI 自身のサインインで api.kimi.com に問い合わせます。サインイン情報は読み取るだけで更新しません。"
-  },
-  "settings.quota.gemini": {
-    "zh-Hant": "顯示 Gemini CLI 額度",
-    "zh-Hans": "显示 Gemini CLI 额度",
-    "en": "Show Gemini CLI quota",
-    "ja": "Gemini CLI の利用枠を表示"
-  },
-  "settings.quota.gemini.hint": {
-    "zh-Hant": "用 Gemini CLI 自己的 Google 登入向 Google 查詢；個人帳號自 2026 年 6 月起已無法使用 Gemini CLI 登入。",
-    "zh-Hans": "用 Gemini CLI 自己的 Google 登录向 Google 查询；个人账号自 2026 年 6 月起已无法使用 Gemini CLI 登录。",
-    "en": "Asks Google with the Gemini CLI's own Google sign-in. Individual accounts can no longer sign in to Gemini CLI since June 2026.",
-    "ja": "Gemini CLI 自身の Google サインインで Google に問い合わせます。個人アカウントは 2026 年 6 月から Gemini CLI にサインインできなくなっています。"
   },
   "settings.quota.droid": {
     "zh-Hant": "顯示 Factory Droid 額度",

@@ -11,9 +11,9 @@
 
 ## 构建、验证与 Fork 保护
 
-- 本机无 `Xcode.app`（无法本地运行 `XCTest`），ARM64 构建与签名使用：
+- 本机无 `Xcode.app`（无法本地运行 `XCTest`）且无 Docker（无法本地构建静态 Linux relay），ARM64 本地构建与签名使用 `--no-relay`（避免夹带旧版违规 Linux relay；带全新合规 relay 的通用包由 GitHub Actions CI 构建）：
   ```bash
-  ./macos/scripts/build-app.sh --arch arm64 --relay-dir "/Applications/Agent Speed.app/Contents/Resources/relay"
+  ./macos/scripts/build-app.sh --arch arm64 --no-relay
   ```
 - 性能与功耗验收使用 `AgentSpeedProbe` 配合 `vmmap -summary`、`heap -s`、`sample 3` 与 `top -l 3 -s 2 -d -pid <PID> -stats pid,command,cpu,idlew,csw,mem`；Swift 单元测试在 GitHub Actions CI 验收，交付报告如实区分本地实测与 CI 项。
 - 严禁盲目 `merge` 上游提交覆盖自定义菜单栏 UI；更新前先查与 `upstream` 差异再做选择性同步。

@@ -12,8 +12,8 @@
 #include "net_stub.hpp"
 
 // REMOTE 11.4 against local servers: TLS with a test CA and the server's name checked, redirects refused, the 256 KiB
-// cap, the timeout, the `CONNECT` proxy and `no_proxy`, the loopback route's self-signed certificate, and no request
-// without a CA bundle.
+// cap, the timeout, the `CONNECT` proxy and `no_proxy`, loopback/disallowed hosts refused, and no request without a CA
+// bundle.
 using namespace agentspeed;
 using namespace agentspeed::relay;
 using namespace relay_test;
@@ -22,7 +22,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-const std::vector<std::string> kHosts = {"api.kimi.com", "cloudcode-pa.googleapis.com", "api.factory.ai", "cli-chat-proxy.grok.com"};
+const std::vector<std::string> kHosts = {"api.kimi.com", "api.factory.ai", "cli-chat-proxy.grok.com", "www.workbuddy.cn"};
 
 const TestPki& pki() {
     static const TestPki made = makePki(kHosts);
@@ -82,7 +82,7 @@ TEST_F(HttpsClient, PostsABody) {
     StubServer server([](const std::string&) { return answer(200, "{}"); }, &pki().leaf);
     quota::http::Request r;
     r.method = quota::http::Method::Post;
-    r.url = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota";
+    r.url = "https://www.workbuddy.cn/billing/meter/get-user-resource-summary";
     r.headers = {{"Content-Type", "application/json"}};
     r.body = R"({"project": "p"})";
     EXPECT_EQ(net::fetch(r, options(server.port())).failure, Failure::None);
@@ -199,30 +199,22 @@ TEST_F(HttpsClient, NoProxyGoesDirect) {
     EXPECT_EQ(server.requests().size(), 1u);
 }
 
-TEST_F(HttpsClient, TheLoopbackRouteTakesASelfSignedCertificateAndNoProxy) {
-    StubServer tls([](const std::string&) { return answer(200, R"({"response":{}})"); }, &pki().selfSigned);
-    StubServer plain([](const std::string&) { return answer(200, R"({"userStatus":{}})"); }, nullptr);
-    ProxyStub proxy(tls.port());
-    auto o = options(0, {{"https_proxy", "http://127.0.0.1:" + std::to_string(proxy.port())}});
-    o.connectTo = nullptr;
-    o.caBundles = {(folder_ / "none.pem").string()};
-    for (const auto& [scheme, port] : {std::pair{std::string("https"), tls.port()}, std::pair{std::string("http"), plain.port()}}) {
+TEST_F(HttpsClient, RefusesLoopbackAndDisallowedHosts) {
+    StubServer tls([](const std::string&) { return answer(200, "{}"); }, &pki().selfSigned);
+    StubServer plain([](const std::string&) { return answer(200, "{}"); }, nullptr);
+    auto o = options(tls.port());
+    for (const auto& url : {
+             "https://127.0.0.1:" + std::to_string(tls.port()) + "/status",
+             "http://127.0.0.1:" + std::to_string(plain.port()) + "/status",
+             std::string("https://api.kimi.com:") + std::to_string(tls.port()) + "/",
+         }) {
         quota::http::Request r;
         r.method = quota::http::Method::Post;
-        r.loopback = true;
-        r.url = scheme + "://127.0.0.1:" + std::to_string(port) + "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary";
-        r.headers = {{"Connect-Protocol-Version", "1"}, {"Content-Type", "application/json"}};
-        r.body = R"({"forceRefresh": true})";
-        const auto response = net::fetch(r, o);
-        EXPECT_EQ(response.failure, Failure::None) << scheme;
-        EXPECT_EQ(response.status, 200) << scheme;
+        r.url = url;
+        EXPECT_EQ(net::fetch(r, o).failure, Failure::Refused) << url;
     }
-    EXPECT_TRUE(proxy.connects().empty());
-    // The loopback route is 127.0.0.1 alone, and only it takes a self-signed certificate.
-    quota::http::Request elsewhere;
-    elsewhere.loopback = true;
-    elsewhere.url = "https://api.kimi.com:" + std::to_string(tls.port()) + "/";
-    EXPECT_EQ(net::fetch(elsewhere, o).failure, Failure::Refused);
+    EXPECT_EQ(tls.connections(), 0);
+    EXPECT_EQ(plain.connections(), 0);
 }
 
 TEST_F(HttpsClient, RefusesWhatNetworkNineDoesNotList) {

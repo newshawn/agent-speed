@@ -168,10 +168,7 @@ add_library(agentspeed_quota STATIC
     src/quota/cookies/header.cpp
     src/quota/cookies/reader.cpp
     src/quota/cookies/stores.cpp
-    src/quota/routes/agy_report.cpp
-    src/quota/routes/antigravity.cpp
     src/quota/routes/cadence.cpp
-    src/quota/routes/child_process.cpp
     src/quota/routes/credentials.cpp
     src/quota/routes/files.cpp
     src/quota/routes/fingerprint.cpp
@@ -180,11 +177,9 @@ add_library(agentspeed_quota STATIC
     src/quota/vendor_fetch.cpp
     src/quota/vendor_service.cpp
     src/quota/vendor_service_plans.cpp
-    src/quota/vendors/antigravity.cpp
     src/quota/vendors/browser_credits.cpp
     src/quota/vendors/devin.cpp
     src/quota/vendors/droid.cpp
-    src/quota/vendors/gemini.cpp
     src/quota/vendors/grok.cpp
     src/quota/vendors/kimi.cpp
     src/quota/vendors/values.cpp
