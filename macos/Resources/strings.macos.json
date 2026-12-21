@@ -798,6 +798,24 @@
     "en": "No activity",
     "ja": "アクティビティなし"
   },
+  "history.heatmap.granularity.day": {
+    "zh-Hant": "日",
+    "zh-Hans": "日",
+    "en": "Day",
+    "ja": "日"
+  },
+  "history.heatmap.granularity.week": {
+    "zh-Hant": "週",
+    "zh-Hans": "周",
+    "en": "Week",
+    "ja": "週"
+  },
+  "history.heatmap.weekTotal": {
+    "zh-Hant": "週計 %@",
+    "zh-Hans": "周计 %@",
+    "en": "Week %@",
+    "ja": "週計 %@"
+  },
   "history.ranking.title": {
     "zh-Hant": "用量排行",
     "zh-Hans": "用量排行",
