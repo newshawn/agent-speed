@@ -58,6 +58,9 @@ struct DaySummary: Identifiable, Equatable, Sendable {
     /// The day has token usage (as `HistoryAggregator.hasUsage` for a stored record); a traffic-only day has none.
     var hasUsage: Bool { requests > 0 || output > 0 || input > 0 }
 
+    /// Total tokens for the day (`input + output`, matching `TokenTotals.total` where cached input and reasoning are subsets).
+    var totalTokens: Int { input + output }
+
     /// Output tok/s over the day's measured responses.
     var averageSpeed: Double? {
         measuredMs > 0 && measuredOutput > 0 ? Double(measuredOutput) / (Double(measuredMs) / 1000) : nil

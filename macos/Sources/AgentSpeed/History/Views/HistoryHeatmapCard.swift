@@ -1,9 +1,9 @@
 import AgentSpeedCore
 import SwiftUI
 
-/// Calendar heatmap card inside Usage History: shows daily output or cost intensity across recent weeks (up to 26 weeks
-/// or the active range), with hover details and click-to-reveal in the daily table. Rendered only while the History
-/// window is open (zero idle overhead).
+/// Calendar heatmap card inside Usage History: shows daily total token intensity (`input + output`) across recent weeks
+/// (up to 26 weeks or the active range), with hover details and click-to-reveal in the daily table. Rendered only while
+/// the History window is open (zero idle overhead).
 struct HistoryHeatmapCard: View {
     let model: HistoryViewModel
 
@@ -22,8 +22,7 @@ struct HistoryHeatmapCard: View {
         let tint = HistoryPalette.tint(content.source, dark: dark)
         let summaryByDay = Dictionary(uniqueKeysWithValues: content.days.map { ($0.day, $0) })
         let grid = buildGrid(today: content.today, range: content.range, summaries: summaryByDay)
-        let metric = model.chartMetric == .cost ? HistoryChartMetric.cost : .output
-        let maxVal = grid.allDays.compactMap { summaryByDay[$0]?.value(metric) }.filter { $0 > 0 }.max() ?? 0
+        let maxVal = grid.allDays.compactMap { summaryByDay[$0].map { Double($0.totalTokens) } }.filter { $0 > 0 }.max() ?? 0
 
         VStack(alignment: .leading, spacing: Spacing.s) {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
@@ -67,7 +66,7 @@ struct HistoryHeatmapCard: View {
                                 ForEach(0..<7, id: \.self) { row in
                                     if let day = week[row] {
                                         let summary = summaryByDay[day]
-                                        let val = summary?.value(metric) ?? 0
+                                        let val = Double(summary?.totalTokens ?? 0)
                                         let level = Self.level(value: val, max: maxVal)
                                         let inRange = content.range.contains(day)
                                         let isHovered = hoveredDay == day
@@ -126,7 +125,7 @@ struct HistoryHeatmapCard: View {
         guard let summary, summary.hasUsage else {
             return "\(dateText) · \(l10n("history.heatmap.noActivity"))"
         }
-        var parts = [dateText, SpeedFormat.tokens(summary.output)]
+        var parts = [dateText, SpeedFormat.tokens(summary.totalTokens)]
         if summary.cost.microUsd > 0 {
             parts.append(money.amount(summary.cost.microUsd))
         }
