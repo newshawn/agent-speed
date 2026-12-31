@@ -3,8 +3,9 @@ import AppKit
 import Observation
 
 /// Keeps the price table current (NETWORK 3): adds the stored copy to the book at launch, syncs 60 s after launch
-/// and then daily while `syncPrices` and the network master switch are on, and runs Settings' manual check. The
-/// network round runs off the main thread; a validated table is applied in one step.
+/// and then daily while `syncPrices` is on, and runs Settings' manual check. Public static price-table sync is
+/// controlled independently of the global `networkEnabled` switch because it downloads only a static JSON file and
+/// sends no user data. The network round runs off the main thread; a validated table is applied in one step.
 @MainActor
 @Observable
 final class PriceSyncController {
@@ -31,7 +32,6 @@ final class PriceSyncController {
     private(set) var isSyncing = false
     /// The last round offered only a newer schema (`prices.newerSchema`).
     private(set) var newerSchemaAvailable = false
-    private(set) var networkEnabled = true
     private(set) var autoSync = true
 
     /// Called after a newer table became current (the book already has it).
@@ -40,7 +40,7 @@ final class PriceSyncController {
     @ObservationIgnored let book: PriceBook
     @ObservationIgnored private let store: PriceTableStore
     @ObservationIgnored private let sync: PriceTableSync
-    /// The launch, or the moment the network was turned back on (NETWORK 1: scheduled as after a launch).
+    /// The launch, or the moment automatic price sync was turned back on (scheduled as after a launch).
     @ObservationIgnored private var launchedAt = Date()
     @ObservationIgnored private var state: PriceSyncState
     @ObservationIgnored private var timer: Task<Void, Never>?
@@ -90,36 +90,29 @@ final class PriceSyncController {
         wakeObserver = nil
     }
 
-    /// The master switch and `syncPrices`; turning either on schedules the sync as after a launch.
-    func update(networkEnabled: Bool, autoSync: Bool) {
-        guard networkEnabled != self.networkEnabled || autoSync != self.autoSync else { return }
-        if networkEnabled, !self.networkEnabled { launchedAt = Date() }
-        self.networkEnabled = networkEnabled
+    /// `syncPrices`; turning it back on schedules the sync as after a launch.
+    func update(autoSync: Bool) {
+        guard autoSync != self.autoSync else { return }
+        if autoSync, !self.autoSync { launchedAt = Date() }
         self.autoSync = autoSync
-        if !networkEnabled {
-            round?.cancel()
-            round = nil
-            isSyncing = false
-            if checkState == .checking { checkState = .idle }
-        }
         reschedule()
     }
 
-    /// Settings' `prices.check`: tries now and reports the outcome inline. Disabled while the network is off.
+    /// Settings' `prices.check`: tries now and reports the outcome inline.
     func checkNow() {
-        guard networkEnabled else { return }
+        guard !isSyncing else { return }
         checkState = .checking
         runRound(manual: true)
     }
 
-    var canCheck: Bool { networkEnabled && !isSyncing }
+    var canCheck: Bool { !isSyncing }
 
     // MARK: - Schedule
 
     private func reschedule() {
         timer?.cancel()
         timer = nil
-        guard started, networkEnabled, autoSync else { return }
+        guard started, autoSync else { return }
         let now = Date()
         let due = PriceTableSync.nextAttempt(launchedAt: launchedAt, state: state, now: now)
         // Re-checked at least hourly, so a long sleep or a clock change cannot delay the round by more than that.
@@ -136,7 +129,7 @@ final class PriceSyncController {
     }
 
     private func runRound(manual: Bool) {
-        guard networkEnabled, round == nil else { return }
+        guard round == nil else { return }
         isSyncing = true
         let sync = self.sync
         let current = book.currentVersion
@@ -175,10 +168,9 @@ final class PriceSyncController {
 
     // MARK: - Previews
 
-    func preview(lastSync: Date?, checkState: CheckState = .idle, newerSchema: Bool = false, networkEnabled: Bool = true) {
+    func preview(lastSync: Date?, checkState: CheckState = .idle, newerSchema: Bool = false) {
         self.lastSync = lastSync
         self.checkState = checkState
         newerSchemaAvailable = newerSchema
-        self.networkEnabled = networkEnabled
     }
 }

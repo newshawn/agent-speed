@@ -5,10 +5,10 @@ enum BundledPriceAssets {
     /// spec/assets/prices.json without its final newline.
     static let prices = #"""
 {
-  "_comment": "API list prices for API-equivalent costs (METRICS 9). USD per million tokens. Edit by hand: raise version by one, set updated and each changed entry's checked date, add tests for new id forms, run python3 spec/tools/prices.py. Apps sync this file from main daily (spec/NETWORK.md).",
+  "_comment": "Generated from prices-schema-2.json by python3 spec/tools/prices.py --write-legacy: never edit by hand. The same table in schema 1, for builds before schema 2, which sync this file from main daily (spec/NETWORK.md 3).",
   "schema": 1,
-  "version": 11,
-  "updated": "2026-11-21",
+  "version": 20,
+  "updated": "2026-12-21",
   "currency": "USD",
   "unit": "perMillionTokens",
   "providers": {
@@ -183,9 +183,9 @@ enum BundledPriceAssets {
   },
   "models": [
     {
-      "id": "claude-opus-5-5",
+      "id": "claude-opus-5-6",
       "provider": "anthropic",
-      "name": "Claude Opus 5.5",
+      "name": "Claude Opus 5.6",
       "status": "current",
       "prices": {
         "input": 4,
@@ -204,7 +204,32 @@ enum BundledPriceAssets {
         }
       },
       "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "checked": "2026-10-22",
+      "checked": "2026-12-21",
+      "note": "Cache read is 0.05x input. Fast mode is priced for Claude Models on Google Cloud (Anthropic managed); its cache prices are derived from the fast input price with the standard cache multipliers (pricing page)."
+    },
+    {
+      "id": "claude-opus-5-5",
+      "provider": "anthropic",
+      "name": "Claude Opus 5.5",
+      "status": "legacy",
+      "prices": {
+        "input": 4,
+        "cachedInput": 0.2,
+        "cacheWrite": 5,
+        "cacheWrite1h": 8,
+        "output": 20
+      },
+      "fast": {
+        "prices": {
+          "input": 8,
+          "cachedInput": 0.4,
+          "cacheWrite": 10,
+          "cacheWrite1h": 16,
+          "output": 40
+        }
+      },
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "checked": "2026-12-21",
       "note": "Cache read is 0.05x input. Fast-mode cache prices derived from the fast input price with the standard cache multipliers (fast-mode page)."
     },
     {
@@ -446,9 +471,9 @@ enum BundledPriceAssets {
       "note": "Limited availability."
     },
     {
-      "id": "claude-sonnet-5-5",
+      "id": "claude-sonnet-5-6",
       "provider": "anthropic",
-      "name": "Claude Sonnet 5.5",
+      "name": "Claude Sonnet 5.6",
       "status": "current",
       "prices": {
         "input": 2,
@@ -458,7 +483,23 @@ enum BundledPriceAssets {
         "output": 10
       },
       "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "checked": "2026-10-22",
+      "checked": "2026-12-21",
+      "note": "Cache read is 0.05x input."
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "provider": "anthropic",
+      "name": "Claude Sonnet 5.5",
+      "status": "legacy",
+      "prices": {
+        "input": 2,
+        "cachedInput": 0.1,
+        "cacheWrite": 2.5,
+        "cacheWrite1h": 4,
+        "output": 10
+      },
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "checked": "2026-12-21",
       "note": "Cache read is 0.05x input."
     },
     {
@@ -675,6 +716,47 @@ enum BundledPriceAssets {
       "note": "Cache prices derived from the standard multipliers."
     },
     {
+      "id": "gpt-6.3-astra",
+      "provider": "openai",
+      "name": "GPT-6.3 Astra",
+      "status": "current",
+      "prices": {
+        "input": 8,
+        "cachedInput": 0.4,
+        "cacheWrite": 10,
+        "output": 40
+      },
+      "tiers": [
+        {
+          "above": 272000,
+          "input": 16,
+          "cachedInput": 0.8,
+          "cacheWrite": 20,
+          "output": 60
+        }
+      ],
+      "fast": {
+        "prices": {
+          "input": 16,
+          "cachedInput": 0.8,
+          "cacheWrite": 20,
+          "output": 80
+        },
+        "tiers": [
+          {
+            "above": 272000,
+            "input": 32,
+            "cachedInput": 1.6,
+            "cacheWrite": 40,
+            "output": 120
+          }
+        ]
+      },
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "checked": "2026-12-11",
+      "note": "Cache writes (30-minute lifetime) cost 1.25x input; 12-hour writes (2.5x) are not separated in logs and are priced as 30-minute writes. No Ultrafast mode."
+    },
+    {
       "id": "gpt-6.2-astra",
       "provider": "openai",
       "name": "GPT-6.2 Astra",
@@ -712,8 +794,8 @@ enum BundledPriceAssets {
         ]
       },
       "source": "https://developers.openai.com/api/docs/pricing",
-      "checked": "2026-11-17",
-      "note": "Cache writes (30-minute lifetime) cost 1.25x input; 12-hour writes (2.5x) are not separated in logs and are priced as 30-minute writes. Ultrafast mode (its own prices, a promotion through 2027-02-28) is not recorded in logs."
+      "checked": "2026-12-09",
+      "note": "Cache writes (30-minute lifetime) cost 1.25x input; 12-hour writes (2.5x) are not separated in logs and are priced as 30-minute writes. Ultrafast costs 3x the standard rate through 2027-02-28 and 6x from 2027-03-01 (Pacific time)."
     },
     {
       "id": "gpt-6.2-sol",
@@ -753,8 +835,8 @@ enum BundledPriceAssets {
         ]
       },
       "source": "https://developers.openai.com/api/docs/pricing",
-      "checked": "2026-11-17",
-      "note": "Cache writes (30-minute lifetime) cost 1.25x input; 12-hour writes (2.5x) are not separated in logs and are priced as 30-minute writes. Ultrafast mode (its own prices, a promotion through 2027-02-28) is not recorded in logs."
+      "checked": "2026-12-09",
+      "note": "Cache writes (30-minute lifetime) cost 1.25x input; 12-hour writes (2.5x) are not separated in logs and are priced as 30-minute writes. Ultrafast costs 3x the standard rate through 2027-02-28 and 6x from 2027-03-01 (Pacific time)."
     },
     {
       "id": "gpt-6-astra",
@@ -794,7 +876,7 @@ enum BundledPriceAssets {
         ]
       },
       "source": "https://developers.openai.com/api/docs/pricing",
-      "checked": "2026-10-22",
+      "checked": "2026-12-09",
       "note": "Cache writes (30-minute lifetime) cost 1.25x input; 12-hour writes (2.5x) are not separated in logs and are priced as 30-minute writes."
     },
     {
@@ -835,7 +917,7 @@ enum BundledPriceAssets {
         ]
       },
       "source": "https://developers.openai.com/api/docs/pricing",
-      "checked": "2026-10-22"
+      "checked": "2026-12-09"
     },
     {
       "id": "gpt-6.1-terra",
@@ -1850,9 +1932,19 @@ enum BundledPriceAssets {
       "periods": [
         {
           "from": "2026-12-01",
+          "to": "2027-01-12",
           "prices": {
             "input": 4,
             "cachedInput": 0.2,
+            "output": 20
+          }
+        },
+        {
+          "from": "2027-01-12",
+          "prices": {
+            "input": 4,
+            "cachedInput": 0.2,
+            "cacheWrite": 5,
             "output": 20
           }
         }
@@ -1864,8 +1956,8 @@ enum BundledPriceAssets {
         "gemini 4 carbon"
       ],
       "source": "https://aistudio.google.com/docs/pricing",
-      "checked": "2026-11-21",
-      "note": "Announced price change on 2026-12-01. Implicit caching only."
+      "checked": "2026-12-18",
+      "note": "Price change on 2026-12-01. Announced cache-write price (1.25x input) on 2027-01-12. Implicit caching only."
     },
     {
       "id": "gemini-4-argon",
@@ -1907,16 +1999,62 @@ enum BundledPriceAssets {
         "cachedInput": 0.15,
         "output": 15
       },
+      "periods": [
+        {
+          "from": "2027-01-12",
+          "prices": {
+            "input": 3,
+            "cachedInput": 0.15,
+            "cacheWrite": 3.75,
+            "output": 15
+          }
+        }
+      ],
       "aliases": [
         "gemini 4 neon (low)",
         "gemini 4 neon (medium)",
         "gemini 4 neon (high)",
         "gemini 4 neon (extra)",
-        "gemini 4 neon"
+        "gemini 4 neon (xhigh)",
+        "gemini 4 neon",
+        "gemini-pro-orchestrator-neon",
+        "orchestrator (neon)"
       ],
       "source": "https://aistudio.google.com/docs/pricing",
-      "checked": "2026-11-21",
-      "note": "Implicit caching only."
+      "checked": "2026-12-18",
+      "note": "Announced cache-write price (1.25x input) on 2027-01-12. Implicit caching only. Antigravity's Orchestrator (Neon) planner records gemini-pro-orchestrator-neon, display name Orchestrator (Neon) (issue #89)."
+    },
+    {
+      "id": "gemini-helium",
+      "provider": "google",
+      "name": "Gemini Helium",
+      "status": "current",
+      "prices": {
+        "input": 1.5,
+        "cachedInput": 0.075,
+        "output": 7.5
+      },
+      "periods": [
+        {
+          "from": "2027-01-12",
+          "prices": {
+            "input": 1.5,
+            "cachedInput": 0.075,
+            "cacheWrite": 1.875,
+            "output": 7.5
+          }
+        }
+      ],
+      "aliases": [
+        "gemini helium (low)",
+        "gemini helium (medium)",
+        "gemini helium (high)",
+        "gemini helium (xhigh)",
+        "gemini helium"
+      ],
+      "source": "https://aistudio.google.com/docs/pricing",
+      "checked": "2026-12-18",
+      "note": "Announced cache-write price (1.25x input) on 2027-01-12. Implicit caching only."
     },
     {
       "id": "gemini-4-hydrogen",
@@ -1928,16 +2066,30 @@ enum BundledPriceAssets {
         "cachedInput": 0.075,
         "output": 7.5
       },
+      "periods": [
+        {
+          "from": "2027-01-12",
+          "prices": {
+            "input": 1.5,
+            "cachedInput": 0.075,
+            "cacheWrite": 1.875,
+            "output": 7.5
+          }
+        }
+      ],
       "aliases": [
         "gemini 4 hydrogen (low)",
         "gemini 4 hydrogen (medium)",
         "gemini 4 hydrogen (high)",
         "gemini 4 hydrogen (extra)",
-        "gemini 4 hydrogen"
+        "gemini 4 hydrogen (xhigh)",
+        "gemini 4 hydrogen",
+        "gemini-flash-worker-agy",
+        "gemini 4 hydrogen (orchestrator)"
       ],
       "source": "https://aistudio.google.com/docs/pricing",
-      "checked": "2026-11-21",
-      "note": "Implicit caching only."
+      "checked": "2026-12-18",
+      "note": "Announced cache-write price (1.25x input) on 2027-01-12. Implicit caching only. Antigravity's Orchestrator executor records gemini-flash-worker-agy, display name Gemini 4 Hydrogen (Orchestrator); Antigravity 2.36 lists Hydrogen as the Gemini executor (issue #89)."
     },
     {
       "id": "gemini-3.8-flash",
@@ -1965,8 +2117,8 @@ enum BundledPriceAssets {
         "gemini 3.8 flash (high)",
         "gemini 3.8 flash"
       ],
-      "source": "https://ai.google.dev/gemini-api/docs/pricing",
-      "checked": "2026-10-24",
+      "source": "https://aistudio.google.com/docs/pricing",
+      "checked": "2026-12-18",
       "note": "Announced price change on 2027-01-01."
     },
     {
@@ -3596,6 +3748,24 @@ enum BundledPriceAssets {
       "checked": "2026-10-22"
     },
     {
+      "id": "qwen4-max",
+      "provider": "alibaba",
+      "name": "Qwen4-Max",
+      "status": "current",
+      "prices": {
+        "input": 1.5,
+        "cachedInput": 0.075,
+        "cacheWrite": 1.875,
+        "output": 4.5
+      },
+      "aliases": [
+        "qwen4-max-preview"
+      ],
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-routing",
+      "checked": "2026-12-14",
+      "note": "International (Singapore) API prices. The 5-minute cache write rate is estimated at 125% of input per https://www.alibabacloud.com/help/en/model-studio/explicit-cache-qwen4. The preview id now routes to qwen4-max."
+    },
+    {
       "id": "qwen3.8-max",
       "provider": "alibaba",
       "name": "Qwen3.8-Max",
@@ -4186,6 +4356,19 @@ enum BundledPriceAssets {
       "note": "International (Singapore) prices; tiers count all input tokens of the request; implicit cache hits cost 20 % of input."
     },
     {
+      "id": "glm-5.4",
+      "provider": "zhipu",
+      "name": "GLM-5.4",
+      "status": "current",
+      "prices": {
+        "input": 1.4,
+        "cachedInput": 0.26,
+        "output": 4.4
+      },
+      "source": "https://docs.z.ai/guides/overview/pricing",
+      "checked": "2026-12-14"
+    },
+    {
       "id": "glm-5.3",
       "provider": "zhipu",
       "name": "GLM-5.3",
@@ -4392,6 +4575,34 @@ enum BundledPriceAssets {
       "checked": "2026-10-22"
     },
     {
+      "id": "minimax-m4",
+      "provider": "minimax",
+      "name": "MiniMax-M4",
+      "status": "current",
+      "prices": {
+        "input": 0.8,
+        "cachedInput": 0.05,
+        "output": 3.1
+      },
+      "source": "https://platform.minimax.io/docs/pricing/overview",
+      "checked": "2026-12-18",
+      "note": "US Hosting by partners (api-us.minimax.io) costs 1.5x and is not distinguished."
+    },
+    {
+      "id": "minimax-m4-highspeed",
+      "provider": "minimax",
+      "name": "MiniMax-M4-Highspeed",
+      "status": "current",
+      "prices": {
+        "input": 1.6,
+        "cachedInput": 0.1,
+        "output": 6.2
+      },
+      "source": "https://platform.minimax.io/docs/pricing/overview",
+      "checked": "2026-12-18",
+      "note": "US Hosting by partners (api-us.minimax.io) costs 1.5x and is not distinguished."
+    },
+    {
       "id": "minimax-m3.1-flash",
       "provider": "minimax",
       "name": "MiniMax-M3.1-Flash",
@@ -4402,13 +4613,13 @@ enum BundledPriceAssets {
         "output": 0.6
       },
       "source": "https://platform.minimax.io/docs/pricing/overview",
-      "checked": "2026-10-22"
+      "checked": "2026-12-18"
     },
     {
       "id": "minimax-m3",
       "provider": "minimax",
       "name": "MiniMax-M3",
-      "status": "current",
+      "status": "legacy",
       "prices": {
         "input": 0.3,
         "cachedInput": 0.06,
@@ -4423,7 +4634,7 @@ enum BundledPriceAssets {
         }
       ],
       "source": "https://platform.minimax.io/docs/pricing/overview",
-      "checked": "2026-10-22"
+      "checked": "2026-12-18"
     },
     {
       "id": "minimax-m2.7",
@@ -4711,6 +4922,16 @@ enum BundledPriceAssets {
       "match": "exact",
       "value": "ultimate",
       "reason": "Qoder model tier; Qoder's service picks the model and its records do not name it."
+    },
+    {
+      "match": "prefix",
+      "value": "qmodel_",
+      "reason": "Qoder's own model (Qwen family), billed in Qoder credits; its records name no published model."
+    },
+    {
+      "match": "prefix",
+      "value": "qfmodel_",
+      "reason": "Qoder's own model (Qwen family), billed in Qoder credits; its records name no published model."
     }
   ],
   "tests": [
@@ -4735,6 +4956,22 @@ enum BundledPriceAssets {
       "expect": "gpt-6.1-sol"
     },
     {
+      "model": "gpt-6.3-astra",
+      "expect": "gpt-6.3-astra"
+    },
+    {
+      "model": "openai/gpt-6.3-astra",
+      "expect": "gpt-6.3-astra"
+    },
+    {
+      "model": "gpt-6.3-astra-fast",
+      "expect": "gpt-6.3-astra fast"
+    },
+    {
+      "model": "gpt-6.3-astra-ultrafast",
+      "expect": "unknown"
+    },
+    {
       "model": "gpt-6.2-astra",
       "expect": "gpt-6.2-astra"
     },
@@ -4757,6 +4994,10 @@ enum BundledPriceAssets {
     {
       "model": "gpt-6.2-sol-fast",
       "expect": "gpt-6.2-sol fast"
+    },
+    {
+      "model": "gpt-5.5-ultrafast",
+      "expect": "unknown"
     },
     {
       "model": "gpt-6.1-terra",
@@ -4919,6 +5160,46 @@ enum BundledPriceAssets {
       "expect": "claude-opus-5-5"
     },
     {
+      "model": "claude-opus-5-6",
+      "expect": "claude-opus-5-6"
+    },
+    {
+      "model": "claude-opus-5-6[1m]",
+      "expect": "claude-opus-5-6"
+    },
+    {
+      "model": "claude-opus-5-6-fast",
+      "expect": "claude-opus-5-6 fast"
+    },
+    {
+      "model": "anthropic/claude-opus-5.6",
+      "expect": "claude-opus-5-6"
+    },
+    {
+      "model": "claude-opus-5-6@default",
+      "expect": "claude-opus-5-6"
+    },
+    {
+      "model": "claude-opus-5-6-thinking-high",
+      "expect": "claude-opus-5-6"
+    },
+    {
+      "model": "global.anthropic.claude-opus-5-6",
+      "expect": "claude-opus-5-6"
+    },
+    {
+      "model": "claude-sonnet-5-6",
+      "expect": "claude-sonnet-5-6"
+    },
+    {
+      "model": "claude-sonnet-5-6[1m]",
+      "expect": "claude-sonnet-5-6"
+    },
+    {
+      "model": "claude-sonnet-5-6-fast",
+      "expect": "unknown"
+    },
+    {
       "model": "claude-3-5-sonnet-20240620",
       "expect": "claude-3-5-sonnet"
     },
@@ -5007,6 +5288,10 @@ enum BundledPriceAssets {
       "expect": "mistral-large-2411"
     },
     {
+      "model": "qwen4-max-preview",
+      "expect": "qwen4-max"
+    },
+    {
       "model": "qwen3-max",
       "expect": "qwen3-max"
     },
@@ -5021,6 +5306,18 @@ enum BundledPriceAssets {
     {
       "model": "MiniMax-M3",
       "expect": "minimax-m3"
+    },
+    {
+      "model": "MiniMax-M4",
+      "expect": "minimax-m4"
+    },
+    {
+      "model": "minimax/minimax-m4",
+      "expect": "minimax-m4"
+    },
+    {
+      "model": "MiniMax-M4-Highspeed",
+      "expect": "minimax-m4-highspeed"
     },
     {
       "model": "big-pickle",
@@ -5091,6 +5388,10 @@ enum BundledPriceAssets {
       "expect": "hy4-preview"
     },
     {
+      "model": "glm-5.4",
+      "expect": "glm-5.4"
+    },
+    {
       "model": "glm-5.0",
       "expect": "glm-5"
     },
@@ -5151,6 +5452,22 @@ enum BundledPriceAssets {
       "expect": "gemini-4-hydrogen"
     },
     {
+      "model": "gemini-pro-orchestrator-neon",
+      "expect": "gemini-4-neon"
+    },
+    {
+      "model": "Orchestrator (Neon)",
+      "expect": "gemini-4-neon"
+    },
+    {
+      "model": "gemini-flash-worker-agy",
+      "expect": "gemini-4-hydrogen"
+    },
+    {
+      "model": "Gemini 4 Hydrogen (Orchestrator)",
+      "expect": "gemini-4-hydrogen"
+    },
+    {
       "model": "gemini-4-hydrogen-high",
       "expect": "gemini-4-hydrogen"
     },
@@ -5169,6 +5486,38 @@ enum BundledPriceAssets {
     {
       "model": "Gemini 4 Hydrogen (Extra)",
       "expect": "gemini-4-hydrogen"
+    },
+    {
+      "model": "Gemini 4 Neon (XHigh)",
+      "expect": "gemini-4-neon"
+    },
+    {
+      "model": "Gemini 4 Hydrogen (XHigh)",
+      "expect": "gemini-4-hydrogen"
+    },
+    {
+      "model": "gemini-helium",
+      "expect": "gemini-helium"
+    },
+    {
+      "model": "models/gemini-helium",
+      "expect": "gemini-helium"
+    },
+    {
+      "model": "gemini-helium-xhigh",
+      "expect": "gemini-helium"
+    },
+    {
+      "model": "gemini-helium-tiered-xhigh",
+      "expect": "gemini-helium"
+    },
+    {
+      "model": "Gemini Helium (XHigh)",
+      "expect": "gemini-helium"
+    },
+    {
+      "model": "Gemini Helium (Low)",
+      "expect": "gemini-helium"
     },
     {
       "model": "mimo-v2.6-pro",
@@ -5225,6 +5574,10 @@ enum BundledPriceAssets {
     },
     {
       "model": "kimi-for-coding",
+      "expect": "unknown"
+    },
+    {
+      "model": "qmodel_latest",
       "expect": "unknown"
     },
     {

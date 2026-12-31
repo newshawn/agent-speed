@@ -152,7 +152,6 @@ private struct PriceTableSection: View {
         let l10n = model.l10n
         let prices = model.prices
         let table = prices.table
-        let network = settings.networkEnabled
         let unknown = unpricedToday
         Section {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
@@ -176,12 +175,10 @@ private struct PriceTableSection: View {
             .accessibilityElement(children: .combine)
 
             SettingToggle(title: l10n("prices.autoSync"), subtitle: l10n("prices.autoSync.hint"), isOn: $settings.syncPrices)
-                .disabled(!network)
 
             HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
                 Button(l10n("prices.check")) { prices.checkNow() }
                     .disabled(!prices.canCheck)
-                    .help(network ? "" : l10n("settings.network.offHint"))
                 checkResult
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -195,9 +192,6 @@ private struct PriceTableSection: View {
             }
             .animation(Motion.fade, value: prices.checkState)
 
-            if !network {
-                NetworkOffHint(model: model)
-            }
             if let line = UnpricedDisplay.todayLine(unknown, l10n) {
                 Text(line)
                     .font(.subheadline)

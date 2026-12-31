@@ -275,15 +275,15 @@ final class AppModel {
 
     private static let historyGracePeriod: TimeInterval = 20
 
-    /// The price-table sync and exchange rates follow the master switch, the sync setting and the currency
-    /// (NETWORK 1, 3, 4); a newly accepted table re-prices what no table could price (METRICS 9.7).
+    /// Exchange rates, update checks and characters follow the master network switch; static price-table sync is
+    /// controlled independently by `syncPrices`. A newly accepted table re-prices what no table could price (METRICS 9.7).
     private func activateNetwork() {
         prices.onTableAccepted = { [weak self] _ in self?.historyService?.refresh(showsProgress: false) }
         var networkWas = settings.networkEnabled
         loops.append(ObservationLoop { [weak self] in
             guard let self else { return }
             let network = self.settings.networkEnabled
-            self.prices.update(networkEnabled: network, autoSync: self.settings.syncPrices)
+            self.prices.update(autoSync: self.settings.syncPrices)
             self.rates.update(networkEnabled: network, currency: self.settings.currency)
             self.updates.networkEnabled = network
             // Network features back on: a character orb resumes the automatic download (CHARACTERS 2).
