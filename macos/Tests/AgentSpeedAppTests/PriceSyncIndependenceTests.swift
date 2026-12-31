@@ -22,6 +22,17 @@ struct PriceSyncIndependenceTests {
         #expect(cost == 48_000_000)
     }
 
+    @Test func bundledTableResolvesGemini4HeliumToGeminiHelium() {
+        let table = PriceBook.bundled
+        let usage = TokenUsage(input: 1_000_000, cachedInput: 0, cacheWriteInput: 0, output: 1_000_000)
+        for model in ["gemini-4-helium", "gemini-4-helium-tiered-xhigh", "Gemini 4 Helium", "Gemini 4 Helium (High)"] {
+            #expect(table.reportModelId(model: model, provider: nil) == "gemini-helium", "\(model)")
+            #expect(table.cost(model: model, provider: nil, usage: usage, endMs: nil, fast: false) == 9_000_000, "\(model)")
+        }
+        #expect(table.reportModelId(model: "gemini-4-helium-private", provider: nil) == "unknown")
+        #expect(table.cost(model: "gemini-4-helium-private", provider: nil, usage: usage, endMs: nil, fast: false) == nil)
+    }
+
     @Test func priceSyncRemainsAvailableWhileGlobalNetworkIsOff() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("price-sync-indep-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

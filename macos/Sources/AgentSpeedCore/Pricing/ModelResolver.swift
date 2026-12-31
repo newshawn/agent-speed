@@ -12,6 +12,10 @@ public enum ModelResolution: Equatable, Sendable {
 /// Model resolution of METRICS 9.2. Strings are compared by Unicode scalars, the way `spec/tools/prices.py` compares
 /// code points, and the character classes follow Python's (`\s`, `\d`, `str.strip`).
 public struct ModelResolver: Sendable {
+    /// Bumped whenever built-in fallback normalization rules change, so HistoryAnalyzer re-prices files with unpriced
+    /// requests even if the upstream `prices.json` version has not incremented.
+    public static let fallbackRevision = 1
+
     typealias Key = [Unicode.Scalar]
 
     /// One normalization step's candidate key; nil for the `free` step, which resolves without a lookup.
@@ -243,7 +247,26 @@ public struct ModelResolver: Sendable {
             k = k.map { $0 == "." ? "-" : $0 }
         }
         yield("dotHyphen", k, fast)
+        if let fallback = Self.fallbackKey(for: k) {
+            yield("fallback", fallback, fast)
+        }
         return out
+    }
+
+    /// Built-in fallback mappings evaluated after every standard normalization step so exact upstream entries and
+    /// explicit unknown rules always take precedence without modifying upstream `prices.json` version numbers.
+    private static func fallbackKey(for key: Key) -> Key? {
+        switch String(String.UnicodeScalarView(key)) {
+        case "gemini-4-helium",
+             "gemini 4 helium",
+             "gemini 4 helium (low)",
+             "gemini 4 helium (medium)",
+             "gemini 4 helium (high)",
+             "gemini 4 helium (xhigh)":
+            return Array("gemini-helium".unicodeScalars)
+        default:
+            return nil
+        }
     }
 
     // MARK: - Python string semantics
